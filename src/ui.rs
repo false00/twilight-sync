@@ -1,6 +1,6 @@
 use crate::{
     game_file::{Format as TransferFormat, Kind as GameFileKind},
-    install,
+    install, nx2apple,
     protocol::GameId,
     runtime::{Backend, Command, HistoryPreviewData, NativeCommand, Snapshot},
     source_build::{self, Method, Preference, SdkSetup},
@@ -356,6 +356,14 @@ impl Controller {
         self.backend.command(command)
     }
 
+    fn nx2apple_game(&self) -> nx2apple::Game {
+        if self.game == GameId::Totk {
+            nx2apple::Game::Totk
+        } else {
+            nx2apple::Game::Longshot
+        }
+    }
+
     fn native(&self, command: NativeCommand) -> Result<()> {
         ensure!(
             self.game != GameId::Dusklight,
@@ -446,6 +454,23 @@ impl Controller {
             }
             Toggle::Startup => self.dispatch(Command::SetStartup(value)),
             Toggle::Updates => self.dispatch(Command::SetAutoUpdateChecks(value)),
+            Toggle::Nx2apple => {
+                let game = self.nx2apple_game();
+                ensure!(
+                    model::can_configure_nx2apple(&self.snapshot, game),
+                    "Finish the current game session or operation first"
+                );
+                if value && !self.confirm(
+                    "Pair the NX2Apple save folder",
+                    format!("Connect {} to its four selected directories? Each game has independent NX2Apple settings. This is separate from encrypted PC pairing and uses your existing iCloud folder. Twilight Sync cannot detect Apple gameplay, reserve play there, or verify remote iCloud delivery. Sync now only checks saves; every replacement requires another confirmation.", game.name()),
+                ).await? {
+                    return Ok(());
+                }
+                self.dispatch(Command::SetNx2AppleEnabled {
+                    game,
+                    enabled: value,
+                })
+            }
             Toggle::DiscSharing => self.dispatch(Command::SetIsoEnabled(value)),
             Toggle::GameFileSharing => {
                 let kind = match self.game {
@@ -1051,6 +1076,90 @@ impl Controller {
                 Ok(())
             }
             Action::RejectPairing => self.dispatch(Command::RejectPairing),
+            Action::SelectNx2appleGame => {
+                let game = match index {
+                    0 => nx2apple::Game::Longshot,
+                    1 => nx2apple::Game::Totk,
+                    _ => bail!("Unknown NX2Apple game selection"),
+                };
+                self.select_game(model::index(game.id()))
+            }
+            Action::ChooseNx2applePath => {
+                let game = self.nx2apple_game();
+                ensure!(
+                    model::can_configure_nx2apple(&self.snapshot, game),
+                    "Finish the current game session or operation first"
+                );
+                let kind = nx2apple::PathKind::from_index(index)?;
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title(kind.label(game))
+                    .pick_folder()
+                {
+                    if self.snapshot.settings.nx2apple_settings(game).enabled && !self.confirm(
+                        "Change NX2Apple directory",
+                        "Changing a selected directory unpairs this game's NX2Apple connection and clears only its common save state. Other games, saves and backups are unchanged. Pair the folder again after reviewing all paths.",
+                    ).await? {
+                        return Ok(());
+                    }
+                    self.dispatch(Command::SetNx2ApplePath { game, kind, path })?;
+                }
+                Ok(())
+            }
+            Action::Nx2appleCheck => {
+                let game = self.nx2apple_game();
+                ensure!(
+                    model::can_configure_nx2apple(&self.snapshot, game),
+                    "Finish the current game session or operation first"
+                );
+                self.dispatch(Command::PreviewNx2Apple(game))
+            }
+            Action::Nx2appleSync => {
+                let game = self.nx2apple_game();
+                ensure!(
+                    model::can_configure_nx2apple(&self.snapshot, game),
+                    "Finish the current game session or operation first"
+                );
+                let expected = self
+                    .snapshot
+                    .nx2apple_status(game)
+                    .preview
+                    .clone()
+                    .context("Check both NX2Apple saves first")?;
+                let direction = match index {
+                    0 => nx2apple::Direction::ToCloud,
+                    1 => nx2apple::Direction::ToGame,
+                    _ => bail!("Unknown NX2Apple sync direction"),
+                };
+                let settings = self.snapshot.settings.nx2apple_settings(game);
+                let cloud = settings
+                    .cloud_dir
+                    .as_ref()
+                    .context("NX2Apple directory is not selected")?
+                    .join("save.dmsync");
+                let user = settings
+                    .user_dir
+                    .as_ref()
+                    .context("Game save profile directory is not selected")?;
+                let replacement = if direction == nx2apple::Direction::ToCloud {
+                    format!(
+                        "Replace the NX2Apple cloud save with the complete {} account",
+                        game.name()
+                    )
+                } else {
+                    format!(
+                        "Replace the complete {} account save and clear its old commit journal",
+                        game.name()
+                    )
+                };
+                if self.confirm(
+                    "Approve NX2Apple save replacement",
+                    format!("{replacement}?\n\nGame profile: {}\nNX2Apple file: {}\n\nConfirm both games are saved and closed and iCloud has finished syncing. All six slots are replaced, never merged. A byte-verified backup will be retained. Remote upload/download cannot be verified here.",
+                        user.display(), cloud.display()),
+                ).await? {
+                    self.dispatch(Command::SyncNx2Apple { game, expected: Box::new(expected), direction, approved: true })?;
+                }
+                Ok(())
+            }
             Action::Unpair => {
                 if self.confirm(
                     "Unpair this device",
@@ -2012,6 +2121,56 @@ impl Controller {
                 .into(),
         );
         ui.set_public_key(snapshot.public_key.clone().into());
+        let nx_game = self.nx2apple_game();
+        let nx2apple = snapshot.settings.nx2apple_settings(nx_game);
+        let nx_state = snapshot.nx2apple_status(nx_game);
+        ui.set_nx2apple_game_name(nx_game.name().into());
+        ui.set_nx2apple_totk(nx_game == nx2apple::Game::Totk);
+        ui.set_nx2apple_paired(nx2apple.enabled);
+        ui.set_nx2apple_available(model::can_configure_nx2apple(snapshot, nx_game));
+        ui.set_nx2apple_paths_ready(nx2apple.configured());
+        ui.set_nx2apple_busy(nx_state.busy);
+        ui.set_nx2apple_status(nx_state.message.clone().into());
+        let paths = [
+            (nx2apple::PathKind::Cloud, &nx2apple.cloud_dir),
+            (nx2apple::PathKind::Game, &nx2apple.game_dir),
+            (nx2apple::PathKind::User, &nx2apple.user_dir),
+            (nx2apple::PathKind::Backup, &nx2apple.backup_dir),
+        ]
+        .into_iter()
+        .map(|(kind, path)| widgets::DirectoryCard {
+            title: kind.label(nx_game).into(),
+            path: path
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| "Not selected - choose this directory".into())
+                .into(),
+        })
+        .collect();
+        replace_rows(ui.get_nx2apple_paths(), paths, |rows| {
+            ui.set_nx2apple_paths(rows)
+        });
+        let preview = nx_state.preview.as_ref();
+        ui.set_nx2apple_local(
+            preview
+                .and_then(|preview| preview.local.as_ref())
+                .map(nx2apple::SaveInfo::describe)
+                .unwrap_or_default()
+                .into(),
+        );
+        ui.set_nx2apple_cloud(
+            preview
+                .and_then(|preview| preview.cloud.as_ref())
+                .map(nx2apple::SaveInfo::describe)
+                .unwrap_or_default()
+                .into(),
+        );
+        ui.set_nx2apple_direction(preview.map_or(0, |preview| match preview.decision {
+            crate::sync_policy::Decision::Matching => 0,
+            crate::sync_policy::Decision::Send => 1,
+            crate::sync_policy::Decision::Receive => 2,
+            crate::sync_policy::Decision::Conflict => 3,
+        }));
         let devices = snapshot
             .devices
             .iter()

@@ -1,9 +1,9 @@
 [package]
 name = "twilight-sync"
-version = "0.19.13"
+version = "0.20.0"
 edition = "2024"
 rust-version = "1.95"
-description = "Local-network save sync and source builds for Dusklight, TotK Recomp, Triforce and Longshot"
+description = "Encrypted LAN and optional NX2Apple save sync, plus source builds for Dusklight, TotK Recomp, Triforce and Longshot"
 license = "MIT"
 repository = "https://github.com/false00/twilight-sync"
 homepage = "https://github.com/false00/twilight-sync"
@@ -61,6 +61,10 @@ lto = "thin"
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# Keep updater subprocess test fixtures within the production executable-size limit.
+[profile.test.package.twilight-sync]
+opt-level = 1
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

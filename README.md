@@ -11,7 +11,7 @@ glass-style **Slint** library with light, dark, and system appearances.
 Move between your desktop and Windows
 handheld with private, encrypted save sharing over your home network.
 
-**No cloud account. No subscription. No choosing a save folder.**
+**No Twilight Sync account. No subscription. Automatic PC save locations.**
 
 [**Download for Windows**](https://github.com/false00/twilight-sync/releases/latest)
 &nbsp;·&nbsp; [Get started](#up-and-playing)
@@ -51,6 +51,10 @@ ROMs, and console keys are not included.*
   Console `prod.keys` has a separate, default-off permission and approvals.
 - **Pick up where you left off.** Pair two PCs once. Share saves over your
   private LAN, without uploading them to a cloud service.
+- **Optional NX2Apple device.** Pair a user-selected iCloud save folder with
+  Longshot or TotK Recomp separately from your PC partner. Each game has its own
+  paths and common save state. Check both saves, resolve conflicting
+  branches, and approve complete, backed-up replacements.
 - **Offline is welcome.** Keep playing here. Reconnect later to sync or
   compare the progress from both PCs.
 - **See before you choose.** Compare verified save information such as hearts,
@@ -161,6 +165,46 @@ an earlier snapshot from **Save history**.
 Allow Twilight Sync on **Private networks only** if Windows Firewall asks.
 Guest Wi-Fi, VPN routing, and client isolation can prevent local discovery.
 The app does not open router ports or create public firewall rules.
+
+### Optional: pair NX2Apple with Longshot or TotK
+
+In **Devices > NX2Apple**, choose **Longshot saves** or **TotK Recomp saves**,
+open **Set up NX2Apple directories**, and choose every location yourself:
+
+1. **NX2Apple save folder:** the iCloud game folder containing `save.dmsync`
+   for Ocarina of Time (`0400486024DEC000`) or TotK (`0100F2C0115B6000`).
+   Select the individual title folder, not its parent iCloud library.
+2. **Game folder:** the installation containing `longshot.exe` (directly or
+   in `bin`) or `totk.exe`.
+3. **Save profile folder:** Longshot's actual `user` directory or TotK Recomp's
+   actual `profile` directory, containing `save` and `save-tx`. TotK also stores
+   `account.uid` here. This is not an account subfolder.
+4. **NX2Apple backup folder:** a separate local folder, outside the game
+   installation and both save locations.
+
+Turn on **Pair NX2Apple**, then choose **Sync now**. The saved connection remembers
+the last matching account save and suggests the direction when only one side
+changed. Different branches require an explicit choice; timestamps never choose
+a winner. Changing a directory unpairs this connection, so review and pair it
+again after moving or updating the game. No personal paths are bundled or guessed.
+Longshot and TotK pair independently; switching between their controls does not
+change either connection. Existing Longshot paths and pairing remain available.
+
+**Save and close both games, wait for iCloud, and keep `save.dmsync` available
+offline before approving a replacement.** All six slots are transferred together,
+not merged. Replaced saves have byte-verified ZIP backups in your chosen folder;
+imports also preserve and clear the old account journal. Other accounts,
+game files and settings stay untouched. No Python installation or external
+transfer-tool folder is needed.
+TotK keeps its local account identity rather than copying an Apple identity.
+A first receive into an empty profile creates a local identity; existing saves
+without `account.uid` require recovery instead of guessing an account.
+
+NX2Apple pairing is optional and off by default. It is a folder connection,
+not an encrypted LAN peer: it cannot detect Apple gameplay, reserve play there,
+or verify iCloud upload/download. There are no automatic background replacements.
+After exporting, wait for Apple to download the save; choose the cloud save if
+NX2Apple reports a local/cloud conflict. Existing PC pairing is unchanged.
 
 ## Want to build from source?
 

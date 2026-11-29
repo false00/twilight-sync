@@ -67,6 +67,152 @@ fn fixture() -> Result<MainWindow> {
 }
 
 #[test]
+fn nx2apple_device_requires_paths_and_routes_sync_and_conflict_choices() -> Result<()> {
+    fn reveal(ui: &MainWindow, label: &str) -> Result<()> {
+        let scroll = ElementHandle::find_by_element_id(ui, "MainWindow::main-scroll")
+            .next()
+            .context("Missing device-page scroll view")?;
+        scroll.scroll(0.0, 5000.0);
+        flush();
+        for _ in 0..30 {
+            if let Some(control) =
+                ElementHandle::find_by_accessible_label(ui, label).find(|element| {
+                    element.accessible_role()
+                        == Some(i_slint_backend_testing::AccessibleRole::Button)
+                        || element.accessible_role()
+                            == Some(i_slint_backend_testing::AccessibleRole::Checkbox)
+                })
+            {
+                scroll.scroll(
+                    0.0,
+                    scroll.absolute_position().y + scroll.size().height / 2.0
+                        - control.absolute_position().y
+                        - control.size().height / 2.0,
+                );
+                flush();
+                return Ok(());
+            }
+            scroll.scroll(0.0, -150.0);
+            flush();
+        }
+        bail!("Cannot scroll to NX2Apple control {label:?}")
+    }
+
+    let ui = fixture()?;
+    for game in [nx2apple::Game::Longshot, nx2apple::Game::Totk] {
+        ui.set_section(2);
+        ui.set_nx2apple_paired(false);
+        ui.set_nx2apple_paths_ready(false);
+        ui.set_nx2apple_direction(0);
+        ui.set_show_nx2apple_setup(false);
+        ui.set_nx2apple_game_name(game.name().into());
+        ui.set_nx2apple_totk(game == nx2apple::Game::Totk);
+        ui.set_nx2apple_available(true);
+        let actions = Rc::new(RefCell::new(Vec::new()));
+        let recorded = actions.clone();
+        ui.on_action(move |action, index| recorded.borrow_mut().push((action, index)));
+        let toggles = Rc::new(RefCell::new(Vec::new()));
+        let recorded = toggles.clone();
+        ui.on_toggle(move |toggle, value| recorded.borrow_mut().push((toggle, value)));
+        flush();
+        reveal(&ui, "Pair NX2Apple")?;
+        let pair = ElementHandle::find_by_accessible_label(&ui, "Pair NX2Apple")
+            .find(|element| {
+                element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Checkbox)
+            })
+            .context("Missing optional NX2Apple pairing control")?;
+        pair.invoke_accessible_default_action();
+        flush();
+        assert!(
+            toggles.borrow().is_empty(),
+            "Pairing was allowed before every directory was selected"
+        );
+        let directories = [
+            nx2apple::PathKind::Cloud.label(game),
+            nx2apple::PathKind::Game.label(game),
+            nx2apple::PathKind::User.label(game),
+            nx2apple::PathKind::Backup.label(game),
+        ];
+        ui.set_nx2apple_paths(rows(
+            directories
+                .iter()
+                .map(|title| widgets::DirectoryCard {
+                    title: (*title).into(),
+                    path: r"C:\Chosen by user\A long example directory".into(),
+                })
+                .collect(),
+        ));
+        reveal(&ui, "Set up NX2Apple directories")?;
+        activate(&ui, "Set up NX2Apple directories")?;
+        for width in [720.0, 900.0, 1200.0] {
+            ui.window().set_size(slint::LogicalSize::new(width, 900.0));
+            flush();
+            for (index, title) in directories.iter().enumerate() {
+                let label = format!("Choose {title}");
+                reveal(&ui, &label)?;
+                let control = button(&ui, &label)?;
+                let position = control.absolute_position();
+                let size = control.size();
+                ensure!(
+                    size.height >= 44.0
+                        && position.x >= 0.0
+                        && position.x + size.width <= width + 1.0
+                        && position.y >= 0.0
+                        && position.y + size.height <= 900.0,
+                    "{label} does not fit at {width}px"
+                );
+                activate(&ui, &label)?;
+                assert_eq!(
+                    actions.borrow_mut().pop(),
+                    Some((Action::ChooseNx2applePath, i32::try_from(index)?))
+                );
+            }
+        }
+        ui.set_nx2apple_paths_ready(true);
+        reveal(&ui, "Pair NX2Apple")?;
+        pair.invoke_accessible_default_action();
+        flush();
+        assert_eq!(toggles.borrow_mut().pop(), Some((Toggle::Nx2apple, true)));
+        ui.set_nx2apple_paired(true);
+        reveal(&ui, "Sync now")?;
+        activate(&ui, "Sync now")?;
+        assert_eq!(actions.borrow_mut().pop(), Some((Action::Nx2appleCheck, 0)));
+        ui.set_nx2apple_direction(3);
+        flush();
+        for (label, index) in [
+            (format!("Use {} save", game.name()), 0),
+            ("Use NX2Apple save".into(), 1),
+        ] {
+            reveal(&ui, &label)?;
+            activate(&ui, &label)?;
+            assert_eq!(
+                actions.borrow_mut().pop(),
+                Some((Action::Nx2appleSync, index))
+            );
+        }
+        ui.set_nx2apple_available(false);
+        flush();
+        button(&ui, "Use NX2Apple save")?.invoke_accessible_default_action();
+        flush();
+        assert!(
+            actions.borrow().is_empty(),
+            "A busy NX2Apple device accepted a replacement"
+        );
+        ui.set_nx2apple_direction(0);
+        ui.set_nx2apple_available(true);
+        for (label, index) in [("Longshot saves", 0), ("TotK Recomp saves", 1)] {
+            reveal(&ui, label)?;
+            activate(&ui, label)?;
+            assert_eq!(
+                actions.borrow_mut().pop(),
+                Some((Action::SelectNx2appleGame, index))
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn totk_dlss_support_is_available_for_official_and_source_setup_and_routes_consent() -> Result<()> {
     let ui = fixture()?;
     ui.set_selected_game(1);

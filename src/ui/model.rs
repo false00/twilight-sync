@@ -87,6 +87,17 @@ pub(super) fn saves_match(snapshot: &Snapshot, game: GameId) -> bool {
 }
 
 pub(super) fn game_status(snapshot: &Snapshot, game: GameId) -> &'static str {
+    let nx = match game {
+        GameId::Totk => Some(&snapshot.nx2apple_totk),
+        GameId::Triforce => Some(&snapshot.nx2apple),
+        GameId::Dusklight => None,
+    };
+    if nx.is_some_and(|state| state.recovery_pending) {
+        return "NX2Apple recovery needs attention";
+    }
+    if nx.is_some_and(|state| state.busy) {
+        return "NX2Apple sync in progress";
+    }
     let (running, remote_running, pending, recovery, reserved, conflict) =
         if let Some(state) = native(snapshot, game) {
             if state.updating {
@@ -183,6 +194,28 @@ pub(super) fn configuration_available(snapshot: &Snapshot) -> bool {
         && !snapshot.texture_busy
         && !snapshot.self_updates.preparing
         && snapshot.source.preferences_valid
+}
+
+pub(super) fn can_configure_nx2apple(snapshot: &Snapshot, game: crate::nx2apple::Game) -> bool {
+    let state = match game {
+        crate::nx2apple::Game::Longshot => &snapshot.triforce,
+        crate::nx2apple::Game::Totk => &snapshot.totk,
+    };
+    let nx = snapshot.nx2apple_status(game);
+    configuration_available(snapshot)
+        && !snapshot.source.busy
+        && !snapshot.nx2apple_busy()
+        && !nx.recovery_pending
+        && !state.running
+        && !state.remote_running
+        && !state.updating
+        && !state.busy
+        && !state.pending
+        && !state.launch_pending
+        && !state.recovery_pending
+        && !state.release_pending
+        && state.lock.is_none()
+        && state.remote_lock.is_none()
 }
 
 pub(super) fn can_locate(snapshot: &Snapshot, game: GameId) -> bool {
@@ -826,6 +859,54 @@ mod tests {
         let snapshot = backend.snapshot()?;
         backend.command(crate::runtime::Command::Shutdown)?;
         Ok(snapshot)
+    }
+
+    #[test]
+    fn nx2apple_controls_refuse_active_oot_sessions_transfers_and_folder_workers() -> Result<()> {
+        for game in [crate::nx2apple::Game::Longshot, crate::nx2apple::Game::Totk] {
+            let mut state = snapshot()?;
+            state.triforce = totk::Status::default();
+            state.totk = totk::Status::default();
+            assert!(can_configure_nx2apple(&state, game));
+            for active in 0..7 {
+                state.triforce = totk::Status::default();
+                state.totk = totk::Status::default();
+                state.nx2apple.busy = false;
+                state.nx2apple.recovery_pending = false;
+                state.nx2apple_totk.busy = false;
+                state.nx2apple_totk.recovery_pending = false;
+                let native = if game == crate::nx2apple::Game::Totk {
+                    &mut state.totk
+                } else {
+                    &mut state.triforce
+                };
+                let nx = if game == crate::nx2apple::Game::Totk {
+                    &mut state.nx2apple_totk
+                } else {
+                    &mut state.nx2apple
+                };
+                match active {
+                    0 => native.running = true,
+                    1 => native.remote_running = true,
+                    2 => native.pending = true,
+                    3 => native.release_pending = true,
+                    4 => {
+                        native.lock = Some(crate::config::PlayLock {
+                            owner: "a".repeat(64),
+                            token: "b".repeat(64),
+                        })
+                    }
+                    5 => nx.busy = true,
+                    _ => nx.recovery_pending = true,
+                }
+                assert!(!can_configure_nx2apple(&state, game));
+            }
+            assert_eq!(
+                game_status(&state, game.id()),
+                "NX2Apple recovery needs attention"
+            );
+        }
+        Ok(())
     }
 
     #[test]

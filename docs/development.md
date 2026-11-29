@@ -23,6 +23,28 @@ only into a dedicated temporary test directory.
 The optional live updater test and debug-only native UI smoke commands are
 documented in the [technical guide](guide.md#diagnostics-and-tests).
 
+### NX2Apple folder pairing
+
+```powershell
+cargo test --lib --locked -- nx2apple config::compatibility_tests
+```
+
+Synthetic temporary saves exercise byte-for-byte DMSYNC interoperability for both
+titles, all six slots, numeric finished journals (including TotK's ten-digit
+sequence), recovery selection, conflict previews,
+stale cloud/journal/path approvals, recognized save-metadata corruption,
+verified backups, failed-import rollback
+and interrupted-import interlocks across restarts. TotK fixtures verify preserved
+and newly created account identities, malformed/missing/stale identity refusal,
+identity-creation races, other-account preservation and complete journal backups.
+Windows tests lock synthetic executables and a temporary copy of the Windows
+loopback-ping executable; they do not execute game fixtures. Actor tests cover
+explicit consent, pausing only the selected game's channel, persistent independent common state
+and unchanged PC pairing. Slint accessibility tests route all four path pickers,
+game selection, optional pairing and conflict choices at 720, 900 and 1200 logical pixels.
+Legacy Longshot configuration is loaded without populating TotK directories.
+No real Longshot, TotK, NX2Apple or iCloud saves are read or modified.
+
 ### TotK program updates
 
 ```powershell
@@ -56,6 +78,9 @@ without running SDK installers or game builds. Synthetic game files are never ex
 Process monitors default to explicit simulation in unit tests so unrelated games
 on a shared test host do not affect temporary fixtures; production monitoring is
 unchanged.
+The test profile optimizes only Twilight Sync itself so the updater's copied
+subprocess fixture remains within the production executable-size limit; debug
+assertions and Slint testing metadata remain enabled.
 
 Old-install cleanup tests cover save-only backups for Dusklight, TotK, Triforce
 and Longshot, preservation of differing older progress without replacing the

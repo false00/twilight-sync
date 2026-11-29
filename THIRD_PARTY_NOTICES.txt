@@ -1,7 +1,7 @@
 Generated third-party notices for Twilight Sync.
 Manifest fingerprints use UTF-8 text with LF-normalized line endings.
-Cargo.toml SHA-256: b7f6a1b3399fe63c8f08359d4ee0704bd3096b8d05204bb3d0ff6c48edbaf341
-Cargo.lock SHA-256: 8d810145241318c499033fda753df5488d2deded3795203e9e9670488c4575d0
+Cargo.toml SHA-256: d7b9400bfc825ba3bdc556df12ccd591620d016314d51b2e2336696808155f77
+Cargo.lock SHA-256: 186a3bb5c1edd41937cbb06691c6f453181e534f1ed20e475c6e3adfccaaf236
 
 Twilight Sync - third-party notices
 ==================================
@@ -6779,7 +6779,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 ----------------------------------------------------------------------
 Used by:
-  twilight-sync 0.19.13 - https://crates.io/crates/twilight-sync/0.19.13
+  twilight-sync 0.20.0 - https://crates.io/crates/twilight-sync/0.20.0
 
 MIT License
 

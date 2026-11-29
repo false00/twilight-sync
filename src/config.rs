@@ -29,6 +29,10 @@ pub struct Settings {
     pub startup: bool,
     pub network: Option<String>,
     pub peer: Option<Peer>,
+    #[serde(default)]
+    pub nx2apple: crate::nx2apple::Settings,
+    #[serde(default = "crate::nx2apple::Settings::totk")]
+    pub nx2apple_totk: crate::nx2apple::Settings,
     // Derived by discovery; persisted only to bind the common sync base to its local save.
     pub save_file: Option<PathBuf>,
     pub game_exe: Option<PathBuf>,
@@ -48,6 +52,8 @@ impl Default for Settings {
             startup: true,
             network: None,
             peer: None,
+            nx2apple: crate::nx2apple::Settings::default(),
+            nx2apple_totk: crate::nx2apple::Settings::totk(),
             save_file: None,
             game_exe: None,
             texture_profile: None,
@@ -73,6 +79,13 @@ impl Settings {
         let settings: Self = serde_json::from_slice(&fs::read(path)?)?;
         ensure!(settings.version == 1, "Unsupported settings version");
         ensure!(valid_label(&settings.name), "Invalid device name");
+        settings.nx2apple.validate_state()?;
+        settings.nx2apple_totk.validate_state()?;
+        ensure!(
+            settings.nx2apple.game == crate::nx2apple::Game::Longshot
+                && settings.nx2apple_totk.game == crate::nx2apple::Game::Totk,
+            "NX2Apple game connections are stored under the wrong game"
+        );
         for hash in [&settings.network, &settings.sync_base]
             .into_iter()
             .flatten()
@@ -99,6 +112,23 @@ impl Settings {
             &root.join("settings.json"),
             &serde_json::to_vec_pretty(self)?,
         )
+    }
+
+    pub fn nx2apple_settings(&self, game: crate::nx2apple::Game) -> &crate::nx2apple::Settings {
+        match game {
+            crate::nx2apple::Game::Longshot => &self.nx2apple,
+            crate::nx2apple::Game::Totk => &self.nx2apple_totk,
+        }
+    }
+
+    pub fn nx2apple_settings_mut(
+        &mut self,
+        game: crate::nx2apple::Game,
+    ) -> &mut crate::nx2apple::Settings {
+        match game {
+            crate::nx2apple::Game::Longshot => &mut self.nx2apple,
+            crate::nx2apple::Game::Totk => &mut self.nx2apple_totk,
+        }
     }
 }
 
@@ -427,7 +457,41 @@ $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
     }
 
     #[test]
-    fn older_settings_keep_their_pairing_and_play_lock_when_texture_settings_are_added()
+    fn nx2apple_legacy_longshot_paths_load_without_configuring_or_overwriting_totk() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let mut value = serde_json::to_value(Settings::default())?;
+        let object = value
+            .as_object_mut()
+            .context("Settings are not an object")?;
+        object.remove("nx2apple_totk");
+        object.insert(
+            "nx2apple".into(),
+            serde_json::json!({
+                "enabled": true,
+                "cloud_dir": temp.path().join("cloud"),
+                "longshot_game": temp.path().join("game"),
+                "longshot_user": temp.path().join("user"),
+                "backup_dir": temp.path().join("backups"),
+                "base": "b".repeat(32),
+            }),
+        );
+        atomic_write(
+            &temp.path().join("settings.json"),
+            &serde_json::to_vec(&value)?,
+        )?;
+        let loaded = Settings::load(temp.path())?;
+        assert_eq!(loaded.nx2apple.game, crate::nx2apple::Game::Longshot);
+        assert_eq!(loaded.nx2apple.game_dir, Some(temp.path().join("game")));
+        assert_eq!(loaded.nx2apple.user_dir, Some(temp.path().join("user")));
+        assert_eq!(loaded.nx2apple.base, Some("b".repeat(32)));
+        assert!(loaded.nx2apple.enabled);
+        assert_eq!(loaded.nx2apple_totk.game, crate::nx2apple::Game::Totk);
+        assert!(!loaded.nx2apple_totk.enabled && !loaded.nx2apple_totk.configured());
+        Ok(())
+    }
+
+    #[test]
+    fn older_settings_keep_their_pairing_and_play_lock_when_optional_settings_are_added()
     -> Result<()> {
         let temp = tempfile::tempdir()?;
         let settings = Settings {
@@ -446,12 +510,22 @@ $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
             .as_object_mut()
             .context("Settings are not an object")?
             .remove("texture_profile");
+        value
+            .as_object_mut()
+            .context("Settings are not an object")?
+            .remove("nx2apple");
+        value
+            .as_object_mut()
+            .context("Settings are not an object")?
+            .remove("nx2apple_totk");
         atomic_write(
             &temp.path().join("settings.json"),
             &serde_json::to_vec(&value)?,
         )?;
         let loaded = Settings::load(temp.path())?;
         assert!(loaded.texture_profile.is_none());
+        assert!(!loaded.nx2apple.enabled && !loaded.nx2apple.configured());
+        assert!(!loaded.nx2apple_totk.enabled && !loaded.nx2apple_totk.configured());
         assert_eq!(
             loaded.peer.context("Pairing was lost")?.public_key,
             "b".repeat(64)

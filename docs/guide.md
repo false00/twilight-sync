@@ -39,12 +39,14 @@ It does not include game assets, saves, disc images, or a copy of Dusklight.
 | TotK Recomp updates | Verify the official setup and automatically rebuild an existing native installation, with play and save sync paused |
 | Source builds | Stable-tag/commit review, installed-version comparisons, upstream diffs, approved tools and local inputs |
 | Triforce saves | Separate native save channel with common-base sync, branches, history, restore and durable protected play |
+| Optional NX2Apple devices | Independent Longshot and TotK/iCloud folder pairing with user-defined directories, common-state comparison, explicit replacements and verified backups |
 | Texture library | Creator-download workflow for Henriko's 4K/1080p packs, authorized local HD imports, and safe per-user switching |
 
 **v0.2 targets Windows 10/11 and one partner per device.** There is no multi-device
 mesh, background service, administrator requirement, account, telemetry, NAT
 traversal, UPnP, or automatic public firewall rule. The desktop and router probe
 are Windows-specific; most core validation and transport tests are portable.
+The optional NX2Apple folder connection is independent of the encrypted PC partner.
 
 ## Build and run
 
@@ -105,6 +107,70 @@ For a new game, an automatically resolved empty destination is distinguished fro
 an unavailable profile or an invalid save. The manager can reserve exclusive play
 before the first save exists; it never manufactures a game save. The first
 received or created save selects its supported regional Card A filename.
+
+### Optional NX2Apple folder pairing
+
+**Devices > NX2Apple** offers independent, default-off Longshot and TotK Recomp
+folder connections. Choose the game, then explicitly choose its NX2Apple title
+save folder, game installation, save profile and separate backup directory.
+No path is imported from
+the original transfer tool or derived from the managed installation. Select the
+`user` directory actually used by Longshot or the `profile` directory actually
+used by TotK; this feature does not change launch arguments or `--user` configuration.
+Legacy Longshot selections load unchanged. Each game has its own pairing and
+common fingerprint; changing its directory does not reset the other game.
+
+**Sync now** obtains read-only previews. Matching content establishes a separate
+common state; one-sided changes suggest a direction and divergent branches
+require selection. Each replacement requires confirmation that NX2Apple and
+the selected PC game are closed and iCloud is idle. Checks reject stale approvals
+and changes to either container, the account identity, the account save, or its
+journal before commit.
+
+The native Rust adapter reads/writes DMSYNC v1 for OoT title `0400486024DEC000`
+and TotK title `0100F2C0115B6000`, using the native depth-first record order and SHA-256
+content fingerprint (first 32 hex digits, excluding modification times).
+It transfers the complete Longshot account
+`5a3c9e1f0b7d24680000000000000001`, including all six slots. Export selects
+the highest positive one-to-nine-digit `ready-N` commit, otherwise the account
+save or its native `old` recovery copy; it never exports `new` or `work`.
+TotK reads the active account from the profile's 16-byte `account.uid`, with its
+journal directly under `save-tx`. Its positive `ready-N` numbers support the
+native ten-digit, zero-padded 32-bit sequence. Import preserves the local identity;
+only an empty profile without save/journal data may receive a newly generated one.
+Existing saves without a valid identity are refused, never guessed.
+Import backs up and replaces the account save and journal together, preserving
+other accounts, settings and game data. Executable handles prevent selected
+game paths from launching during replacement. Close every copy of the game;
+renamed executables or another installation sharing that user directory are
+outside these executable-path locks.
+
+The adapter refuses unsafe/colliding paths, links and junctions, wrong titles,
+corrupt/truncated containers, `save_device` data and guest-name attributes.
+Recognized OoT and TotK slot metadata is checked with the existing native decoders before
+replacement; malformed known layouts are refused rather than copied into a
+healthy account. Unknown versions still require in-game compatibility checks.
+Each tree is bounded to 10,000 entries and 512 MiB. ZIP backups are byte-verified
+before replacement; a neighboring JSON record marks verified completion.
+An import failure restores the original account and journal where possible;
+errors identify retained backups/recovery paths. Restore matching save and
+journal snapshots together, never journals from a different account snapshot.
+An interrupted import's `.nx2apple-recovery-*` directory blocks the corresponding game's
+play/sync through the manager, including after a restart. Preserve it and the
+verified ZIP while restoring matching trees. Once reviewed, move the recovery
+directory outside the game's save profile and restart Twilight Sync. Quitting
+remains available; the manager never discards these recovery files.
+
+This connection does not use Twilight Sync's LAN encryption or play-reservation
+protocol. iCloud remains responsible for delivery and Apple conflict handling;
+no remote state, in-game compatibility, or successful upload is implied by local
+byte verification. There are no background replacements. Unpairing retains
+directories, saves and backups; changing a path resets only NX2Apple's common
+state and requires pairing again. Other games and encrypted PC pairing stay unchanged.
+
+The layout and native comparison format are checked against
+[NX2Apple's cloud reader](https://github.com/LNPANDY/NX2Apple/blob/main/frontend-ios/Sources/ShellHost/CloudSaveSyncCheck.swift)
+and the [TotK filesystem implementation](https://github.com/valentderah/totk-pc-recomp/blob/main/runtime/fs_host.c).
 
 ### Automatic save locations
 

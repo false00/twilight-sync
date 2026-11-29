@@ -9,6 +9,7 @@ pub mod history;
 pub mod install;
 pub mod lan;
 pub(crate) mod native;
+pub mod nx2apple;
 pub mod play;
 pub(crate) mod post_update;
 #[cfg(windows)]

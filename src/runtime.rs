@@ -8,6 +8,7 @@ use crate::{
     history::{self, History},
     install::{self, Installed, ReleaseInfo},
     lan::{self, Advertisement, Discovered, Network},
+    nx2apple,
     play::{self, ProcessMonitor},
     post_update,
     protocol::{self, Event, Handshake, SecureWriter},
@@ -84,10 +85,25 @@ pub struct Snapshot {
     pub totk: totk::Status,
     pub triforce: totk::Status,
     pub triforce_supported: bool,
+    pub nx2apple: nx2apple::Status,
+    pub nx2apple_totk: nx2apple::Status,
     pub source: source_build::State,
     pub message: String,
     pub error: Option<String>,
     pub shutdown: bool,
+}
+
+impl Snapshot {
+    pub fn nx2apple_status(&self, game: nx2apple::Game) -> &nx2apple::Status {
+        match game {
+            nx2apple::Game::Longshot => &self.nx2apple,
+            nx2apple::Game::Totk => &self.nx2apple_totk,
+        }
+    }
+
+    pub fn nx2apple_busy(&self) -> bool {
+        self.nx2apple.busy || self.nx2apple_totk.busy
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -168,6 +184,22 @@ pub enum Command {
     Native {
         game: protocol::GameId,
         command: NativeCommand,
+    },
+    SetNx2ApplePath {
+        game: nx2apple::Game,
+        kind: nx2apple::PathKind,
+        path: PathBuf,
+    },
+    SetNx2AppleEnabled {
+        game: nx2apple::Game,
+        enabled: bool,
+    },
+    PreviewNx2Apple(nx2apple::Game),
+    SyncNx2Apple {
+        game: nx2apple::Game,
+        expected: Box<nx2apple::Preview>,
+        direction: nx2apple::Direction,
+        approved: bool,
     },
     DesktopError(String),
     DesktopRecovered(String),
@@ -349,6 +381,14 @@ enum Input {
         cancellable: bool,
     },
     TextureDone(Result<TextureOutcome>),
+    Nx2ApplePreviewed {
+        game: nx2apple::Game,
+        result: Result<nx2apple::Preview>,
+    },
+    Nx2AppleSynced {
+        game: nx2apple::Game,
+        result: Result<nx2apple::Outcome>,
+    },
     IsoPrepared {
         id: u64,
         path: PathBuf,
@@ -543,6 +583,8 @@ struct Engine {
     last_self_update_cleanup: Instant,
     totk: totk::Channel,
     triforce: totk::Channel,
+    nx2apple: nx2apple::Status,
+    nx2apple_totk: nx2apple::Status,
     source: source_build::State,
     source_cancel: Arc<AtomicBool>,
     transfer: String,
@@ -949,6 +991,8 @@ fn initial_snapshot(settings: &Settings, key: &str) -> Snapshot {
         totk: totk::Status::default(),
         triforce: totk::Status::default(),
         triforce_supported: false,
+        nx2apple: nx2apple::Status::new(&settings.nx2apple),
+        nx2apple_totk: nx2apple::Status::new(&settings.nx2apple_totk),
         source: source_build::State {
             preferences_valid: true,
             ..source_build::State::default()
@@ -988,6 +1032,10 @@ impl Engine {
             ),
         };
         let layout_fatal = layout_error.is_some();
+        let nx2apple = nx2apple::Status::new(&settings.nx2apple);
+        let nx2apple_totk = nx2apple::Status::new(&settings.nx2apple_totk);
+        triforce.status.updating |= nx2apple.recovery_pending;
+        totk.status.updating |= nx2apple_totk.recovery_pending;
         Self {
             maintenance: false,
             root,
@@ -1071,6 +1119,8 @@ impl Engine {
             last_self_update_cleanup: Instant::now(),
             totk,
             triforce,
+            nx2apple,
+            nx2apple_totk,
             source,
             source_cancel: Arc::new(AtomicBool::new(false)),
             transfer: String::new(),
@@ -1229,6 +1279,65 @@ impl Engine {
                     "Safety storage failed; only Quit is available"
                 );
                 self.command(command)
+            }
+            Input::Nx2ApplePreviewed { game, result } => {
+                let state = nx2apple::Status::new(self.settings.nx2apple_settings(game));
+                self.native_channel(game.id())?.status.updating = state.recovery_pending;
+                *self.nx2apple_state(game) = state;
+                let preview = match result {
+                    Ok(preview) => preview,
+                    Err(error) => {
+                        self.nx2apple_state(game).message =
+                            format!("NX2Apple check failed: {error:#}");
+                        return Err(error);
+                    }
+                };
+                let state = self.nx2apple_state(game);
+                ensure!(!state.recovery_pending, "{}", state.message);
+                if preview.decision == sync_policy::Decision::Matching {
+                    let base = preview.local.as_ref().map(|save| save.fingerprint.clone());
+                    if self.settings.nx2apple_settings(game).base != base {
+                        self.store(|settings| settings.nx2apple_settings_mut(game).base = base)?;
+                    }
+                }
+                self.nx2apple_state(game).message = preview.message();
+                self.nx2apple_state(game).preview = Some(preview);
+                Ok(())
+            }
+            Input::Nx2AppleSynced { game, result } => {
+                let state = nx2apple::Status::new(self.settings.nx2apple_settings(game));
+                self.native_channel(game.id())?.status.updating = state.recovery_pending;
+                *self.nx2apple_state(game) = state;
+                let outcome = match result {
+                    Ok(outcome) => outcome,
+                    Err(error) => {
+                        self.nx2apple_state(game).message =
+                            format!("NX2Apple sync needs attention: {error:#}");
+                        return Err(error);
+                    }
+                };
+                let state = self.nx2apple_state(game);
+                ensure!(!state.recovery_pending, "{}", state.message);
+                state.message = match outcome.direction {
+                    nx2apple::Direction::ToCloud => "NX2Apple save.dmsync published and byte-verified. Wait for iCloud upload and Apple download; choose the cloud save if NX2Apple reports a conflict.".into(),
+                    nx2apple::Direction::ToGame => format!("{}'s complete account save received and byte-verified. The replaced save and journal are backed up.", game.name()),
+                };
+                self.store(|settings| {
+                    settings.nx2apple_settings_mut(game).base = Some(outcome.base)
+                })
+                .context(
+                    "Save bytes synchronized, but the NX2Apple common state could not be saved",
+                )?;
+                self.audit.record(
+                    "nx2apple-save-synchronized",
+                    outcome.backup.as_deref(),
+                    None,
+                    None,
+                    "User approved a complete account replacement; destination bytes verified, remote iCloud delivery not verified",
+                )?;
+                self.native_channel(game.id())?.refresh().context(
+                    "NX2Apple bytes synchronized, but the PC game channel needs verification",
+                )
             }
             Input::Network(result) => {
                 self.network_job = false;
@@ -2127,7 +2236,8 @@ impl Engine {
     }
 
     fn no_transfer(&self) -> bool {
-        self.pending_save.is_none()
+        !self.nx2apple_busy()
+            && self.pending_save.is_none()
             && self.sent_save.is_none()
             && self.iso_offer.is_none()
             && self.incoming_iso.is_none()
@@ -2342,7 +2452,8 @@ impl Engine {
             !self.install_busy
                 && !self.texture_busy
                 && !self.self_updates.preparing
-                && !self.source.busy,
+                && !self.source.busy
+                && !self.nx2apple_busy(),
             "Finish the current management operation before continuing"
         );
         if building {
@@ -2531,6 +2642,102 @@ impl Engine {
         Ok(())
     }
 
+    fn nx2apple_state(&mut self, game: nx2apple::Game) -> &mut nx2apple::Status {
+        match game {
+            nx2apple::Game::Longshot => &mut self.nx2apple,
+            nx2apple::Game::Totk => &mut self.nx2apple_totk,
+        }
+    }
+
+    fn nx2apple_busy(&self) -> bool {
+        self.nx2apple.busy || self.nx2apple_totk.busy
+    }
+
+    fn require_nx2apple_idle(&mut self, game: nx2apple::Game) -> Result<()> {
+        ensure!(
+            !self.nx2apple_busy()
+                && !self.install_busy
+                && !self.source.busy
+                && !self.texture_busy
+                && !self.self_updates.preparing
+                && !self.post_updating
+                && !self.compacting_backup,
+            "Finish the current operation before changing NX2Apple settings or saves"
+        );
+        self.native_channel(game.id())?
+            .require_installation_idle()?;
+        ensure!(
+            !self.native_channel(game.id())?.status.release_pending,
+            "Reconnect the paired PC to acknowledge the completed {} session before syncing NX2Apple",
+            game.name()
+        );
+        Ok(())
+    }
+
+    fn begin_nx2apple(
+        &mut self,
+        game: nx2apple::Game,
+        transfer: Option<(nx2apple::Preview, nx2apple::Direction)>,
+    ) -> Result<()> {
+        self.require_nx2apple_idle(game)?;
+        ensure!(
+            self.settings.nx2apple_settings(game).enabled,
+            "Pair the NX2Apple folder first"
+        );
+        if let Some((expected, _)) = &transfer {
+            ensure!(
+                self.nx2apple_state(game).preview.as_ref() == Some(expected),
+                "The NX2Apple preview changed; check both saves again"
+            );
+            self.audit.record(
+                "nx2apple-save-consent",
+                self.settings.nx2apple_settings(game).cloud_dir.as_deref(),
+                None,
+                None,
+                "User confirmed NX2Apple is closed, iCloud is idle, and a complete account replacement is approved",
+            )?;
+        }
+        let settings = self.settings.nx2apple_settings(game).clone();
+        let device = self.settings.name.clone();
+        let sender = self.sender.clone();
+        let state = self.nx2apple_state(game);
+        state.message = if transfer.is_some() {
+            "Verifying snapshots, retaining a backup and syncing NX2Apple..."
+        } else {
+            "Checking PC and NX2Apple saves without replacing files..."
+        }
+        .into();
+        state.preview = None;
+        state.busy = true;
+        // Pause only this game's channel while the folder worker owns its save paths.
+        self.native_channel(game.id())?.status.updating = true;
+        if let Err(error) = thread::Builder::new()
+            .name("nx2apple-sync".into())
+            .spawn(move || {
+                let result = match transfer {
+                    Some((expected, direction)) => Input::Nx2AppleSynced {
+                        game,
+                        result: nx2apple::sync(&settings, &expected, direction, &device),
+                    },
+                    None => Input::Nx2ApplePreviewed {
+                        game,
+                        result: nx2apple::preview(&settings, &device),
+                    },
+                };
+                if sender.send(result).is_err() {
+                    eprintln!(
+                        "Twilight Sync stopped before the NX2Apple worker reported its result"
+                    );
+                }
+            })
+        {
+            self.nx2apple_state(game).busy = false;
+            self.native_channel(game.id())?.status.updating = false;
+            return Err(error).context("Starting the NX2Apple worker");
+        }
+        Ok(())
+    }
+
     fn native_command(&mut self, game: protocol::GameId, command: NativeCommand) -> Result<()> {
         let name = match game {
             protocol::GameId::Totk => "TotK",
@@ -2665,6 +2872,53 @@ impl Engine {
             self.error = None;
         }
         match command {
+            Command::SetNx2ApplePath { game, kind, path } => {
+                self.require_nx2apple_idle(game)?;
+                let mut settings = self.settings.nx2apple_settings(game).clone();
+                settings.set_path(kind, path)?;
+                self.store(|state| *state.nx2apple_settings_mut(game) = settings)?;
+                *self.nx2apple_state(game) =
+                    nx2apple::Status::new(self.settings.nx2apple_settings(game));
+            }
+            Command::SetNx2AppleEnabled { game, enabled } => {
+                self.require_nx2apple_idle(game)?;
+                if enabled {
+                    self.settings.nx2apple_settings(game).validate_pairing()?;
+                }
+                self.store(|state| {
+                    let settings = state.nx2apple_settings_mut(game);
+                    settings.enabled = enabled;
+                    if !enabled {
+                        settings.base = None;
+                    }
+                })?;
+                *self.nx2apple_state(game) =
+                    nx2apple::Status::new(self.settings.nx2apple_settings(game));
+                self.audit.record(
+                    "nx2apple-folder-pairing",
+                    self.settings.nx2apple_settings(game).cloud_dir.as_deref(),
+                    None,
+                    None,
+                    if enabled {
+                        "User opted into NX2Apple folder pairing; PC pairing unchanged"
+                    } else {
+                        "NX2Apple unpaired; directories, saves and backups retained"
+                    },
+                )?;
+            }
+            Command::PreviewNx2Apple(game) => self.begin_nx2apple(game, None)?,
+            Command::SyncNx2Apple {
+                game,
+                expected,
+                direction,
+                approved,
+            } => {
+                ensure!(
+                    approved,
+                    "Confirm NX2Apple is closed and approve the save replacement first"
+                );
+                self.begin_nx2apple(game, Some((*expected, direction)))?;
+            }
             Command::CreateDesktopShortcut => {
                 ensure!(
                     !self.desktop_shortcut_busy,
@@ -3752,16 +4006,21 @@ impl Engine {
             }
             Command::Shutdown => {
                 ensure!(
+                    !self.nx2apple_busy(),
+                    "Wait for NX2Apple sync to finish before quitting; the window can remain in the tray"
+                );
+                ensure!(
                     !self.triforce.game_running()
                         && !self.triforce.status.busy
                         && !self.triforce.status.launch_pending
-                        && !self.triforce.status.updating,
+                        && (!self.triforce.status.updating || self.nx2apple.recovery_pending),
                     "Stop Triforce and finish its transfers or build before quitting; the window can remain in the tray"
                 );
                 ensure!(
                     !self.totk.game_running()
                         && !self.totk.status.busy
-                        && !self.totk.status.launch_pending,
+                        && !self.totk.status.launch_pending
+                        && (!self.totk.status.updating || self.nx2apple_totk.recovery_pending),
                     "Stop TotK and finish its transfers before quitting; the window can remain in the tray"
                 );
                 ensure!(
@@ -6933,6 +7192,8 @@ impl Engine {
             totk: self.totk.status.clone(),
             triforce: self.triforce.status.clone(),
             triforce_supported: self.native_supported(protocol::GameId::Triforce),
+            nx2apple: self.nx2apple.clone(),
+            nx2apple_totk: self.nx2apple_totk.clone(),
             source: self.source.clone(),
             message: self.message.clone(),
             error: self.error.clone(),
@@ -7001,6 +7262,182 @@ mod tests {
         left_rx: Receiver<Input>,
         right_rx: Receiver<Input>,
         _directory: tempfile::TempDir,
+    }
+
+    #[test]
+    fn nx2apple_folder_pairing_sync_and_unpair_preserve_pc_trust_and_require_consent() -> Result<()>
+    {
+        for game in [nx2apple::Game::Longshot, nx2apple::Game::Totk] {
+            let mut harness = Harness::new(Some(variant(1)), Some(variant(1)))?;
+            let fixture = nx2apple::tests::Fixture::for_game(game, 7)?;
+            let engine = &mut harness.left;
+            let peer = engine
+                .settings
+                .peer
+                .as_ref()
+                .map(|peer| peer.public_key.clone());
+            let network = engine.settings.network.clone();
+            let pc_base = engine.settings.sync_base.clone();
+            let other_game = if game == nx2apple::Game::Longshot {
+                nx2apple::Game::Totk
+            } else {
+                nx2apple::Game::Longshot
+            };
+            let other_settings =
+                serde_json::to_value(engine.settings.nx2apple_settings(other_game))?;
+            assert!(
+                engine
+                    .command(Command::SetNx2AppleEnabled {
+                        game,
+                        enabled: true
+                    })
+                    .is_err()
+            );
+            for (kind, path) in [
+                (
+                    nx2apple::PathKind::Cloud,
+                    fixture.settings.cloud_dir.as_ref(),
+                ),
+                (nx2apple::PathKind::Game, fixture.settings.game_dir.as_ref()),
+                (nx2apple::PathKind::User, fixture.settings.user_dir.as_ref()),
+                (
+                    nx2apple::PathKind::Backup,
+                    fixture.settings.backup_dir.as_ref(),
+                ),
+            ] {
+                engine.command(Command::SetNx2ApplePath {
+                    game,
+                    kind,
+                    path: path.context("Missing test path")?.clone(),
+                })?;
+            }
+            engine.command(Command::SetNx2AppleEnabled {
+                game,
+                enabled: true,
+            })?;
+            engine.native_channel(game.id())?.status.remote_running = true;
+            assert!(engine.command(Command::PreviewNx2Apple(game)).is_err());
+            engine.native_channel(game.id())?.status.remote_running = false;
+            engine.command(Command::PreviewNx2Apple(game))?;
+            assert!(engine.nx2apple_busy() && engine.native_channel(game.id())?.status.updating);
+            assert!(engine.command(Command::Shutdown).is_err());
+            harness.pump_until(|harness| !harness.left.nx2apple_busy())?;
+            let expected = harness
+                .left
+                .nx2apple_state(game)
+                .preview
+                .clone()
+                .context("Missing NX2Apple preview")?;
+            assert!(
+                harness
+                    .left
+                    .command(Command::SyncNx2Apple {
+                        game,
+                        expected: Box::new(expected.clone()),
+                        direction: nx2apple::Direction::ToCloud,
+                        approved: false,
+                    })
+                    .is_err()
+            );
+            harness.left.command(Command::SyncNx2Apple {
+                game,
+                expected: Box::new(expected),
+                direction: nx2apple::Direction::ToCloud,
+                approved: true,
+            })?;
+            harness.pump_until(|harness| !harness.left.nx2apple_busy())?;
+            assert!(!harness.left.native_channel(game.id())?.status.updating);
+            assert!(
+                fixture
+                    .settings
+                    .cloud_dir
+                    .as_ref()
+                    .context("Missing cloud folder")?
+                    .join("save.dmsync")
+                    .is_file()
+            );
+            let stored = Settings::load(&harness.left.root)?;
+            assert!(
+                stored.nx2apple_settings(game).enabled
+                    && stored.nx2apple_settings(game).base.is_some()
+            );
+            assert_eq!(
+                serde_json::to_value(stored.nx2apple_settings(other_game))?,
+                other_settings
+            );
+            assert_eq!(
+                stored.peer.as_ref().map(|peer| peer.public_key.clone()),
+                peer
+            );
+            assert_eq!(stored.network, network);
+            assert_eq!(stored.sync_base, pc_base);
+            harness.left.command(Command::SetNx2AppleEnabled {
+                game,
+                enabled: false,
+            })?;
+            let stored = Settings::load(&harness.left.root)?;
+            assert!(
+                !stored.nx2apple_settings(game).enabled
+                    && stored.nx2apple_settings(game).base.is_none()
+            );
+            assert!(stored.nx2apple_settings(game).configured());
+            assert_eq!(
+                stored.peer.as_ref().map(|peer| peer.public_key.clone()),
+                peer
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn nx2apple_interrupted_import_blocks_oot_after_restart_but_allows_quitting() -> Result<()> {
+        for game in [nx2apple::Game::Longshot, nx2apple::Game::Totk] {
+            let harness = Harness::new(Some(variant(1)), Some(variant(1)))?;
+            let fixture = nx2apple::tests::Fixture::for_game(game, 7)?;
+            let recovery = fixture
+                .settings
+                .user_dir
+                .as_ref()
+                .context("Missing user folder")?
+                .join(".nx2apple-recovery-fixture");
+            fs::create_dir(&recovery)?;
+            fs::write(recovery.join("retained-save"), b"recovery bytes")?;
+            let mut settings = harness.left.settings.clone();
+            *settings.nx2apple_settings_mut(game) = fixture.settings.clone();
+            settings.persist(&harness.left.root)?;
+            let settings = Settings::load(&harness.left.root)?;
+            let (sender, _receiver) = bounded(16);
+            let view = Arc::new(Mutex::new(initial_snapshot(
+                &settings,
+                &harness.left.identity.public,
+            )));
+            let mut restarted = Engine::new(
+                harness.left.root.clone(),
+                settings,
+                harness.left.default_profile.clone(),
+                harness.left.identity.clone(),
+                Audit::new(&harness.left.root)?,
+                sender,
+                view,
+            );
+            assert!(
+                restarted.nx2apple_state(game).recovery_pending
+                    && restarted.native_channel(game.id())?.status.updating
+            );
+            assert!(restarted.command(Command::PreviewNx2Apple(game)).is_err());
+            assert!(
+                restarted
+                    .command(Command::SetNx2AppleEnabled {
+                        game,
+                        enabled: false
+                    })
+                    .is_err()
+            );
+            restarted.command(Command::Shutdown)?;
+            assert!(restarted.shutdown);
+            assert_eq!(fs::read(recovery.join("retained-save"))?, b"recovery bytes");
+        }
+        Ok(())
     }
 
     fn variant(marker: u8) -> Vec<u8> {
