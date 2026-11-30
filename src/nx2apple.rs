@@ -46,7 +46,7 @@ impl Game {
         self.native().id()
     }
 
-    fn native(self) -> native::Game {
+    pub(crate) fn native(self) -> native::Game {
         match self {
             Self::Longshot => native::Game::Triforce,
             Self::Totk => native::Game::Totk,
@@ -87,42 +87,8 @@ pub struct Settings {
     #[serde(alias = "longshot_user")]
     pub user_dir: Option<PathBuf>,
     pub backup_dir: Option<PathBuf>,
+    pub automatic_paths: bool,
     pub base: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum PathKind {
-    Cloud,
-    Game,
-    User,
-    Backup,
-}
-
-impl PathKind {
-    pub fn from_index(index: i32) -> Result<Self> {
-        match index {
-            0 => Ok(Self::Cloud),
-            1 => Ok(Self::Game),
-            2 => Ok(Self::User),
-            3 => Ok(Self::Backup),
-            _ => bail!("Unknown NX2Apple directory selection"),
-        }
-    }
-
-    pub fn label(self, game: Game) -> &'static str {
-        match self {
-            Self::Cloud => "NX2Apple save folder",
-            Self::Game => match game {
-                Game::Longshot => "Longshot game folder",
-                Game::Totk => "TotK Recomp game folder",
-            },
-            Self::User => match game {
-                Game::Longshot => "Longshot user folder",
-                Game::Totk => "TotK Recomp profile folder",
-            },
-            Self::Backup => "NX2Apple backup folder",
-        }
-    }
 }
 
 impl Settings {
@@ -158,21 +124,21 @@ impl Settings {
         Ok(())
     }
 
-    pub fn set_path(&mut self, kind: PathKind, path: PathBuf) -> Result<()> {
+    pub fn set_cloud_dir(&mut self, path: PathBuf) -> Result<()> {
         ensure_safe_path(&path)?;
         ensure!(
             path.is_dir(),
-            "Choose an existing {}",
-            kind.label(self.game)
+            "Choose this game's iCloud folder containing save.dmsync"
         );
-        let current = match kind {
-            PathKind::Cloud => &mut self.cloud_dir,
-            PathKind::Game => &mut self.game_dir,
-            PathKind::User => &mut self.user_dir,
-            PathKind::Backup => &mut self.backup_dir,
-        };
-        if current.as_ref() != Some(&path) {
-            *current = Some(path);
+        let raw = read_blob(&path.join("save.dmsync"))?
+            .context("Choose the individual iCloud game folder containing save.dmsync, not its parent library")?;
+        ensure!(
+            Archive::parse(&raw)?.game == self.game,
+            "NX2Apple save belongs to another game; choose the {} iCloud folder",
+            self.game.name()
+        );
+        if self.cloud_dir.as_ref() != Some(&path) {
+            self.cloud_dir = Some(path);
             self.enabled = false;
             self.base = None;
         }
@@ -191,17 +157,27 @@ impl Settings {
             .cloud_dir
             .as_deref()
             .context("Choose the NX2Apple save folder")?;
-        let game = self.game_dir.as_deref().context("Choose the game folder")?;
+        let game = self
+            .game_dir
+            .as_deref()
+            .context("Install or locate this game in Game setup first")?;
         let user = self
             .user_dir
             .as_deref()
-            .context("Choose the game's save profile folder")?;
+            .context("The game's save profile is not configured")?;
         let backups = self
             .backup_dir
             .as_deref()
-            .context("Choose the NX2Apple backup folder")?;
+            .context("NX2Apple backup storage is not configured")?;
         for path in [cloud, game, user, backups] {
             ensure_safe_path(path)?;
+            ensure!(
+                !path.try_exists()? || path.is_dir(),
+                "Configured directory is unavailable: {}",
+                path.display()
+            );
+        }
+        for path in [cloud, game] {
             ensure!(
                 path.is_dir(),
                 "Configured directory is unavailable: {}",
@@ -239,7 +215,15 @@ impl Settings {
 }
 
 fn normalized(path: &Path) -> Result<PathBuf> {
-    let path = fs::canonicalize(path)?;
+    let path = match fs::canonicalize(path) {
+        Ok(path) => path,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => normalized(
+            path.parent()
+                .context("NX2Apple directory has no existing ancestor")?,
+        )?
+        .join(path.file_name().context("NX2Apple directory has no name")?),
+        Err(error) => return Err(error).context("Resolving NX2Apple directory"),
+    };
     #[cfg(windows)]
     let path = PathBuf::from(
         path.to_str()
@@ -378,9 +362,9 @@ impl Status {
             busy: false,
             recovery_pending: false,
             message: if settings.enabled {
-                "NX2Apple folder paired. Sync now to check both complete saves."
+                "Connected. Sync now to compare saves."
             } else {
-                "Optional and off. Choose all four directories before pairing NX2Apple."
+                "Not connected. Choose this game's iCloud folder to connect."
             }
             .into(),
             preview: None,
@@ -1270,6 +1254,8 @@ fn make_backup(
         payload.push(("before/save.dmsync".into(), Some(previous.as_slice())));
     }
     ensure_safe_path(locations.backups)?;
+    fs::create_dir_all(locations.backups)?;
+    ensure_safe_path(locations.backups)?;
     let mut temporary = NamedTempFile::new_in(locations.backups)?;
     {
         let mut writer = ZipWriter::new(temporary.as_file_mut());
@@ -1406,6 +1392,9 @@ fn install(
             })
             .cloned(),
     );
+    ensure_safe_path(locations.user)?;
+    fs::create_dir_all(locations.user)?;
+    ensure_safe_path(locations.user)?;
     let stage = tempfile::Builder::new()
         .prefix(".nx2apple-stage-")
         .tempdir_in(locations.user)?;
@@ -1640,12 +1629,13 @@ pub(crate) mod tests {
                     game_dir: Some(game),
                     user_dir: Some(user),
                     backup_dir: Some(backups),
+                    automatic_paths: false,
                     base: None,
                 },
             })
         }
 
-        fn cloud(&self, marker: u8) -> Result<()> {
+        pub(crate) fn cloud(&self, marker: u8) -> Result<()> {
             let source = self.temp.path().join(format!("apple-{marker}"));
             seed(&source, marker)?;
             let archive = Archive::build_for(
@@ -1656,6 +1646,52 @@ pub(crate) mod tests {
             fs::write(self.settings.locations()?.cloud_file, archive.encode()?)?;
             Ok(())
         }
+    }
+
+    #[test]
+    fn cloud_selection_requires_a_valid_save_for_the_selected_game() -> Result<()> {
+        for game in [Game::Longshot, Game::Totk] {
+            let fixture = Fixture::for_game(game, 1)?;
+            let cloud = fixture
+                .settings
+                .cloud_dir
+                .clone()
+                .context("Missing cloud folder")?;
+            let mut settings = Settings {
+                game,
+                ..Settings::default()
+            };
+            assert!(settings.set_cloud_dir(cloud.clone()).is_err());
+            fs::write(cloud.join("save.dmsync"), b"not a DMSYNC save")?;
+            assert!(settings.set_cloud_dir(cloud.clone()).is_err());
+            assert!(settings.cloud_dir.is_none());
+            fixture.cloud(2)?;
+            settings.set_cloud_dir(cloud.clone())?;
+            assert_eq!(settings.cloud_dir, Some(cloud));
+            let other = Fixture::for_game(
+                if game == Game::Longshot {
+                    Game::Totk
+                } else {
+                    Game::Longshot
+                },
+                3,
+            )?;
+            other.cloud(3)?;
+            let before = settings.clone();
+            assert!(
+                settings
+                    .set_cloud_dir(
+                        other
+                            .settings
+                            .cloud_dir
+                            .clone()
+                            .context("Missing other cloud folder")?
+                    )
+                    .is_err()
+            );
+            assert_eq!(settings, before);
+        }
+        Ok(())
     }
 
     #[test]
@@ -2382,7 +2418,8 @@ pub(crate) mod tests {
         let mut changed = fixture.settings.clone();
         let another = fixture.temp.path().join("another-backup");
         fs::create_dir(&another)?;
-        changed.set_path(PathKind::Backup, another)?;
+        fs::copy(&locations.cloud_file, another.join("save.dmsync"))?;
+        changed.set_cloud_dir(another)?;
         assert!(!changed.enabled && changed.base.is_none());
         changed.enabled = true;
         assert!(sync(&changed, &expected, Direction::ToGame, "PC").is_err());

@@ -39,7 +39,7 @@ It does not include game assets, saves, disc images, or a copy of Dusklight.
 | TotK Recomp updates | Verify the official setup and automatically rebuild an existing native installation, with play and save sync paused |
 | Source builds | Stable-tag/commit review, installed-version comparisons, upstream diffs, approved tools and local inputs |
 | Longshot saves | Native OOT save channel with common-base sync, branches, history, restore and durable protected play |
-| Optional NX2Apple devices | Independent Longshot and TotK/iCloud folder pairing with user-defined directories, common-state comparison, explicit replacements and verified backups |
+| Optional NX2Apple devices | One iCloud folder choice per game, automatic PC paths and backups, common-state comparison and explicit replacements |
 | Texture library | Creator-download workflow for Henriko's 4K/1080p packs, authorized local HD imports, and safe per-user switching |
 
 **v0.2 targets Windows 10/11 and one partner per device.** There is no multi-device
@@ -117,14 +117,20 @@ An explicit **Switch to Longshot** action handles older selections with verified
 progress transfer and target backups, rather than silently overwriting Longshot.
 
 **Devices > NX2Apple** offers independent, default-off Longshot and TotK Recomp
-folder connections. Choose the game, then explicitly choose its NX2Apple title
-save folder, game installation, save profile and separate backup directory.
-No path is imported from
-the original transfer tool or derived from the managed installation. Select the
-`user` directory actually used by Longshot or the `profile` directory actually
-used by TotK; this feature does not change launch arguments or `--user` configuration.
-Legacy Longshot selections load unchanged. Each game has its own pairing and
-common fingerprint; changing its directory does not reset the other game.
+folder connections. Choose the game and **Choose iCloud folder**, then select its
+individual title folder containing `save.dmsync`. The container must belong to
+that game. Selecting the folder connects it and checks both saves automatically;
+there is no separate pairing step or other directory picker.
+
+The PC installation and `user`/`profile` path come from the same selected native
+game channel used for play and PC sync. Backups use the app data folder's
+`nx2apple-backups\longshot` or `nx2apple-backups\totk` directory. Missing profile
+and backup directories are created only during an approved replacement, not
+during setup or preview. New connections rebind to the selected installation
+before each check/replacement, clearing the common fingerprint and invalidating
+old approvals if the local paths change. Legacy explicit paths load unchanged
+until an iCloud folder is selected again. Each game retains its own connection
+and common fingerprint; changing one does not reset the other game.
 
 **Sync now** obtains read-only previews. Matching content establishes a separate
 common state; one-sided changes suggest a direction and divergent branches
@@ -177,8 +183,8 @@ This connection does not use Twilight Sync's LAN encryption or play-reservation
 protocol. iCloud remains responsible for delivery and Apple conflict handling;
 no remote state, in-game compatibility, or successful upload is implied by local
 byte verification. There are no background replacements. Unpairing retains
-directories, saves and backups; changing a path resets only NX2Apple's common
-state and requires pairing again. Other games and encrypted PC pairing stay unchanged.
+directories, saves and backups. Choosing another iCloud folder reconnects only
+that game and resets its common state. Other games and encrypted PC pairing stay unchanged.
 
 The layout and native comparison format are checked against
 [NX2Apple's cloud reader](https://github.com/LNPANDY/NX2Apple/blob/main/frontend-ios/Sources/ShellHost/CloudSaveSyncCheck.swift)

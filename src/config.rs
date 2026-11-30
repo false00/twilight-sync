@@ -485,6 +485,7 @@ $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
         assert_eq!(loaded.nx2apple.user_dir, Some(temp.path().join("user")));
         assert_eq!(loaded.nx2apple.base, Some("b".repeat(32)));
         assert!(loaded.nx2apple.enabled);
+        assert!(!loaded.nx2apple.automatic_paths);
         assert_eq!(loaded.nx2apple_totk.game, crate::nx2apple::Game::Totk);
         assert!(!loaded.nx2apple_totk.enabled && !loaded.nx2apple_totk.configured());
         Ok(())

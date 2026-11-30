@@ -460,12 +460,6 @@ impl Controller {
                     model::can_configure_nx2apple(&self.snapshot, game),
                     "Finish the current game session or operation first"
                 );
-                if value && !self.confirm(
-                    "Pair the NX2Apple save folder",
-                    format!("Connect {} to its four selected directories? Each game has independent NX2Apple settings. This is separate from encrypted PC pairing and uses your existing iCloud folder. Twilight Sync cannot detect Apple gameplay, reserve play there, or verify remote iCloud delivery. Sync now only checks saves; every replacement requires another confirmation.", game.name()),
-                ).await? {
-                    return Ok(());
-                }
                 self.dispatch(Command::SetNx2AppleEnabled {
                     game,
                     enabled: value,
@@ -1094,24 +1088,21 @@ impl Controller {
                 };
                 self.select_game(model::index(game.id()))
             }
-            Action::ChooseNx2applePath => {
+            Action::ChooseNx2appleFolder => {
                 let game = self.nx2apple_game();
                 ensure!(
                     model::can_configure_nx2apple(&self.snapshot, game),
                     "Finish the current game session or operation first"
                 );
-                let kind = nx2apple::PathKind::from_index(index)?;
-                if let Some(path) = rfd::FileDialog::new()
-                    .set_title(kind.label(game))
-                    .pick_folder()
-                {
-                    if self.snapshot.settings.nx2apple_settings(game).enabled && !self.confirm(
-                        "Change NX2Apple directory",
-                        "Changing a selected directory unpairs this game's NX2Apple connection and clears only its common save state. Other games, saves and backups are unchanged. Pair the folder again after reviewing all paths.",
-                    ).await? {
-                        return Ok(());
-                    }
-                    self.dispatch(Command::SetNx2ApplePath { game, kind, path })?;
+                let mut dialog = rfd::FileDialog::new().set_title(format!(
+                    "Choose the {} iCloud folder containing save.dmsync",
+                    game.name()
+                ));
+                if let Some(path) = &self.snapshot.settings.nx2apple_settings(game).cloud_dir {
+                    dialog = dialog.set_directory(path);
+                }
+                if let Some(path) = dialog.pick_folder() {
+                    self.dispatch(Command::SetNx2AppleFolder { game, path })?;
                 }
                 Ok(())
             }
@@ -2133,28 +2124,16 @@ impl Controller {
         ui.set_nx2apple_totk(nx_game == nx2apple::Game::Totk);
         ui.set_nx2apple_paired(nx2apple.enabled);
         ui.set_nx2apple_available(model::can_configure_nx2apple(snapshot, nx_game));
-        ui.set_nx2apple_paths_ready(nx2apple.configured());
         ui.set_nx2apple_busy(nx_state.busy);
         ui.set_nx2apple_status(nx_state.message.clone().into());
-        let paths = [
-            (nx2apple::PathKind::Cloud, &nx2apple.cloud_dir),
-            (nx2apple::PathKind::Game, &nx2apple.game_dir),
-            (nx2apple::PathKind::User, &nx2apple.user_dir),
-            (nx2apple::PathKind::Backup, &nx2apple.backup_dir),
-        ]
-        .into_iter()
-        .map(|(kind, path)| widgets::DirectoryCard {
-            title: kind.label(nx_game).into(),
-            path: path
+        ui.set_nx2apple_folder(
+            nx2apple
+                .cloud_dir
                 .as_ref()
                 .map(|path| path.display().to_string())
-                .unwrap_or_else(|| "Not selected - choose this directory".into())
+                .unwrap_or_default()
                 .into(),
-        })
-        .collect();
-        replace_rows(ui.get_nx2apple_paths(), paths, |rows| {
-            ui.set_nx2apple_paths(rows)
-        });
+        );
         let preview = nx_state.preview.as_ref();
         ui.set_nx2apple_local(
             preview

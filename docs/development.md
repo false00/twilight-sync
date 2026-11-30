@@ -41,10 +41,13 @@ and newly created account identities, malformed/missing/stale identity refusal,
 identity-creation races, other-account preservation and complete journal backups.
 Windows tests lock synthetic executables and a temporary copy of the Windows
 loopback-ping executable; they do not execute game fixtures. Actor tests cover
-explicit consent, pausing only the selected game's channel, persistent independent common state
-and unchanged PC pairing. Slint accessibility tests route all four path pickers,
-game selection, optional pairing and conflict choices at 720, 900 and 1200 logical pixels.
-Legacy Longshot configuration is loaded without populating TotK directories.
+one-folder setup, automatic connection and app-managed backup paths, selected-installation
+rebinding, stale approvals, explicit replacement consent, pausing only the selected
+game's channel, persistent independent common state and unchanged PC pairing.
+Slint accessibility tests route the single iCloud picker, game selection,
+disconnect and conflict choices at 720, 900 and 1200 logical pixels.
+Legacy explicit configuration is loaded without opting into automatic paths or
+populating the other game's directories.
 No real Longshot, TotK, NX2Apple or iCloud saves are read or modified.
 
 ### TotK program updates

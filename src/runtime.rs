@@ -185,9 +185,8 @@ pub enum Command {
         game: protocol::GameId,
         command: NativeCommand,
     },
-    SetNx2ApplePath {
+    SetNx2AppleFolder {
         game: nx2apple::Game,
-        kind: nx2apple::PathKind,
         path: PathBuf,
     },
     SetNx2AppleEnabled {
@@ -2661,6 +2660,36 @@ impl Engine {
         self.nx2apple.busy || self.nx2apple_totk.busy
     }
 
+    fn automatic_nx2apple_settings(&mut self, game: nx2apple::Game) -> Result<nx2apple::Settings> {
+        let channel = self.native_channel(game.id())?;
+        let game_dir = game
+            .native()
+            .installation(&channel.executable()?)
+            .with_context(|| {
+                format!(
+                    "Install or locate {} in Game setup before connecting its iCloud saves",
+                    game.name()
+                )
+            })?;
+        let user_dir = channel.profile()?;
+        let backup_dir = self.root.join("nx2apple-backups").join(match game {
+            nx2apple::Game::Longshot => "longshot",
+            nx2apple::Game::Totk => "totk",
+        });
+        let mut settings = self.settings.nx2apple_settings(game).clone();
+        if settings.game_dir.as_ref() != Some(&game_dir)
+            || settings.user_dir.as_ref() != Some(&user_dir)
+            || settings.backup_dir.as_ref() != Some(&backup_dir)
+        {
+            settings.base = None;
+        }
+        settings.game_dir = Some(game_dir);
+        settings.user_dir = Some(user_dir);
+        settings.backup_dir = Some(backup_dir);
+        settings.automatic_paths = true;
+        Ok(settings)
+    }
+
     fn require_nx2apple_idle(&mut self, game: nx2apple::Game) -> Result<()> {
         ensure!(
             !self.nx2apple_busy()
@@ -2671,6 +2700,10 @@ impl Engine {
                 && !self.post_updating
                 && !self.compacting_backup,
             "Finish the current operation before changing NX2Apple settings or saves"
+        );
+        ensure!(
+            !self.nx2apple_state(game).recovery_pending,
+            "Resolve the interrupted NX2Apple import before changing its connection"
         );
         self.native_channel(game.id())?
             .require_installation_idle()?;
@@ -2692,6 +2725,14 @@ impl Engine {
             self.settings.nx2apple_settings(game).enabled,
             "Pair the NX2Apple folder first"
         );
+        if self.settings.nx2apple_settings(game).automatic_paths {
+            let settings = self.automatic_nx2apple_settings(game)?;
+            if &settings != self.settings.nx2apple_settings(game) {
+                self.store(|state| *state.nx2apple_settings_mut(game) = settings)?;
+                *self.nx2apple_state(game) =
+                    nx2apple::Status::new(self.settings.nx2apple_settings(game));
+            }
+        }
         if let Some((expected, _)) = &transfer {
             ensure!(
                 self.nx2apple_state(game).preview.as_ref() == Some(expected),
@@ -2898,26 +2939,40 @@ impl Engine {
             self.error = None;
         }
         match command {
-            Command::SetNx2ApplePath { game, kind, path } => {
+            Command::SetNx2AppleFolder { game, path } => {
                 self.require_nx2apple_idle(game)?;
-                let mut settings = self.settings.nx2apple_settings(game).clone();
-                settings.set_path(kind, path)?;
+                let mut settings = self.automatic_nx2apple_settings(game)?;
+                settings.set_cloud_dir(path)?;
+                settings.validate_pairing()?;
+                settings.enabled = true;
                 self.store(|state| *state.nx2apple_settings_mut(game) = settings)?;
                 *self.nx2apple_state(game) =
                     nx2apple::Status::new(self.settings.nx2apple_settings(game));
+                self.audit.record(
+                    "nx2apple-folder-pairing",
+                    self.settings.nx2apple_settings(game).cloud_dir.as_deref(),
+                    None,
+                    None,
+                    "User chose the game's iCloud folder; PC save paths and backups are managed automatically, PC pairing unchanged",
+                )?;
+                self.begin_nx2apple(game, None)?;
             }
             Command::SetNx2AppleEnabled { game, enabled } => {
                 self.require_nx2apple_idle(game)?;
+                let mut settings =
+                    if enabled && self.settings.nx2apple_settings(game).automatic_paths {
+                        self.automatic_nx2apple_settings(game)?
+                    } else {
+                        self.settings.nx2apple_settings(game).clone()
+                    };
                 if enabled {
-                    self.settings.nx2apple_settings(game).validate_pairing()?;
+                    settings.validate_pairing()?;
                 }
-                self.store(|state| {
-                    let settings = state.nx2apple_settings_mut(game);
-                    settings.enabled = enabled;
-                    if !enabled {
-                        settings.base = None;
-                    }
-                })?;
+                settings.enabled = enabled;
+                if !enabled {
+                    settings.base = None;
+                }
+                self.store(|state| *state.nx2apple_settings_mut(game) = settings)?;
                 *self.nx2apple_state(game) =
                     nx2apple::Status::new(self.settings.nx2apple_settings(game));
                 self.audit.record(
@@ -7290,12 +7345,43 @@ mod tests {
         _directory: tempfile::TempDir,
     }
 
+    fn nx2apple_managed_fixture(
+        engine: &mut Engine,
+        game: nx2apple::Game,
+    ) -> Result<nx2apple::tests::Fixture> {
+        let mut fixture = nx2apple::tests::Fixture::for_game(game, 7)?;
+        let directory = fixture
+            .settings
+            .game_dir
+            .as_ref()
+            .context("Missing game folder")?;
+        if game == nx2apple::Game::Longshot {
+            fs::write(directory.join("image.bin"), b"synthetic fixture")?;
+            fs::create_dir(directory.join("romfs"))?;
+        }
+        let profile = directory.join(game.native().profile_name());
+        fs::rename(
+            fixture
+                .settings
+                .user_dir
+                .as_ref()
+                .context("Missing profile")?,
+            &profile,
+        )?;
+        fixture.settings.user_dir = Some(profile);
+        fixture.cloud(9)?;
+        engine
+            .native_channel(game.id())?
+            .set_executable(&game.native().executable(directory)?)?;
+        Ok(fixture)
+    }
+
     #[test]
     fn nx2apple_folder_pairing_sync_and_unpair_preserve_pc_trust_and_require_consent() -> Result<()>
     {
         for game in [nx2apple::Game::Longshot, nx2apple::Game::Totk] {
             let mut harness = Harness::new(Some(variant(1)), Some(variant(1)))?;
-            let fixture = nx2apple::tests::Fixture::for_game(game, 7)?;
+            let fixture = nx2apple_managed_fixture(&mut harness.left, game)?;
             let engine = &mut harness.left;
             let peer = engine
                 .settings
@@ -7319,35 +7405,31 @@ mod tests {
                     })
                     .is_err()
             );
-            for (kind, path) in [
-                (
-                    nx2apple::PathKind::Cloud,
-                    fixture.settings.cloud_dir.as_ref(),
-                ),
-                (nx2apple::PathKind::Game, fixture.settings.game_dir.as_ref()),
-                (nx2apple::PathKind::User, fixture.settings.user_dir.as_ref()),
-                (
-                    nx2apple::PathKind::Backup,
-                    fixture.settings.backup_dir.as_ref(),
-                ),
-            ] {
-                engine.command(Command::SetNx2ApplePath {
-                    game,
-                    kind,
-                    path: path.context("Missing test path")?.clone(),
-                })?;
-            }
-            engine.command(Command::SetNx2AppleEnabled {
+            engine.command(Command::SetNx2AppleFolder {
                 game,
-                enabled: true,
+                path: fixture
+                    .settings
+                    .cloud_dir
+                    .clone()
+                    .context("Missing cloud folder")?,
             })?;
-            engine.native_channel(game.id())?.status.remote_running = true;
-            assert!(engine.command(Command::PreviewNx2Apple(game)).is_err());
-            engine.native_channel(game.id())?.status.remote_running = false;
-            engine.command(Command::PreviewNx2Apple(game))?;
             assert!(engine.nx2apple_busy() && engine.native_channel(game.id())?.status.updating);
             assert!(engine.command(Command::Shutdown).is_err());
             harness.pump_until(|harness| !harness.left.nx2apple_busy())?;
+            let engine = &mut harness.left;
+            let settings = engine.settings.nx2apple_settings(game);
+            assert!(settings.enabled && settings.automatic_paths && settings.configured());
+            assert_eq!(settings.game_dir, fixture.settings.game_dir);
+            assert_eq!(settings.user_dir, fixture.settings.user_dir);
+            let backups = settings
+                .backup_dir
+                .clone()
+                .context("Missing automatic backup path")?;
+            assert!(backups.starts_with(engine.root.join("nx2apple-backups")));
+            assert!(!backups.try_exists()?);
+            engine.native_channel(game.id())?.status.remote_running = true;
+            assert!(engine.command(Command::PreviewNx2Apple(game)).is_err());
+            engine.native_channel(game.id())?.status.remote_running = false;
             let expected = harness
                 .left
                 .nx2apple_state(game)
@@ -7387,6 +7469,7 @@ mod tests {
                 stored.nx2apple_settings(game).enabled
                     && stored.nx2apple_settings(game).base.is_some()
             );
+            assert!(backups.is_dir());
             assert_eq!(
                 serde_json::to_value(stored.nx2apple_settings(other_game))?,
                 other_settings
@@ -7411,6 +7494,152 @@ mod tests {
                 stored.peer.as_ref().map(|peer| peer.public_key.clone()),
                 peer
             );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn nx2apple_automatic_paths_follow_the_selected_game_and_reject_old_approvals() -> Result<()> {
+        for game in [nx2apple::Game::Longshot, nx2apple::Game::Totk] {
+            let mut harness = Harness::new(None, None)?;
+            let fixture = nx2apple_managed_fixture(&mut harness.left, game)?;
+            let cloud = fixture
+                .settings
+                .cloud_dir
+                .clone()
+                .context("Missing cloud folder")?;
+            harness.left.command(Command::SetNx2AppleFolder {
+                game,
+                path: cloud.clone(),
+            })?;
+            harness.pump_until(|h| !h.left.nx2apple_busy())?;
+            let expected = harness
+                .left
+                .nx2apple_state(game)
+                .preview
+                .clone()
+                .context("Missing preview")?;
+            let before = fs::read(cloud.join("save.dmsync"))?;
+            let updated = fixture.temp.path().join("updated-game");
+            fs::rename(
+                fixture
+                    .settings
+                    .game_dir
+                    .as_ref()
+                    .context("Missing game folder")?,
+                &updated,
+            )?;
+            harness
+                .left
+                .native_channel(game.id())?
+                .set_executable(&game.native().executable(&updated)?)?;
+            assert!(
+                harness
+                    .left
+                    .command(Command::SyncNx2Apple {
+                        game,
+                        expected: Box::new(expected),
+                        direction: nx2apple::Direction::ToCloud,
+                        approved: true,
+                    })
+                    .is_err()
+            );
+            assert!(!harness.left.nx2apple_busy());
+            assert!(harness.left.nx2apple_state(game).preview.is_none());
+            let stored = Settings::load(&harness.left.root)?;
+            let settings = stored.nx2apple_settings(game);
+            assert!(settings.enabled && settings.automatic_paths);
+            assert_eq!(settings.game_dir.as_ref(), Some(&updated));
+            assert_eq!(
+                settings.user_dir,
+                Some(updated.join(game.native().profile_name()))
+            );
+            assert_eq!(settings.cloud_dir.as_ref(), Some(&cloud));
+            assert!(
+                !settings
+                    .backup_dir
+                    .as_ref()
+                    .context("Missing backup path")?
+                    .try_exists()?
+            );
+            assert_eq!(fs::read(cloud.join("save.dmsync"))?, before);
+            harness.left.command(Command::PreviewNx2Apple(game))?;
+            harness.pump_until(|h| !h.left.nx2apple_busy())?;
+            assert!(harness.left.nx2apple_state(game).preview.is_some());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn nx2apple_first_receive_creates_automatic_profile_and_backups_only_after_approval()
+    -> Result<()> {
+        for game in [nx2apple::Game::Longshot, nx2apple::Game::Totk] {
+            let mut harness = Harness::new(None, None)?;
+            let fixture = nx2apple_managed_fixture(&mut harness.left, game)?;
+            let profile = fixture
+                .settings
+                .user_dir
+                .as_ref()
+                .context("Missing profile")?;
+            fs::remove_dir_all(profile)?;
+            harness.left.command(Command::SetNx2AppleFolder {
+                game,
+                path: fixture
+                    .settings
+                    .cloud_dir
+                    .clone()
+                    .context("Missing cloud folder")?,
+            })?;
+            harness.pump_until(|h| !h.left.nx2apple_busy())?;
+            let backups = harness
+                .left
+                .settings
+                .nx2apple_settings(game)
+                .backup_dir
+                .clone()
+                .context("Missing backup path")?;
+            assert!(!profile.try_exists()? && !backups.try_exists()?);
+            let expected = harness
+                .left
+                .nx2apple_state(game)
+                .preview
+                .clone()
+                .context("Missing preview")?;
+            assert_eq!(expected.decision, sync_policy::Decision::Receive);
+            assert!(
+                harness
+                    .left
+                    .command(Command::SyncNx2Apple {
+                        game,
+                        expected: Box::new(expected.clone()),
+                        direction: nx2apple::Direction::ToGame,
+                        approved: false,
+                    })
+                    .is_err()
+            );
+            assert!(!profile.try_exists()? && !backups.try_exists()?);
+            harness.left.command(Command::SyncNx2Apple {
+                game,
+                expected: Box::new(expected),
+                direction: nx2apple::Direction::ToGame,
+                approved: true,
+            })?;
+            harness.pump_until(|h| !h.left.nx2apple_busy())?;
+            let account = game
+                .native()
+                .account(profile)?
+                .context("Missing local account")?;
+            assert_eq!(
+                fs::read(
+                    profile
+                        .join("save")
+                        .join(format!("{:032x}", u128::from_le_bytes(account)))
+                        .join("slot_05")
+                        .join("progress.sav")
+                )?,
+                [9, 5, 1, 2]
+            );
+            assert!(backups.is_dir());
         }
         Ok(())
     }

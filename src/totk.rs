@@ -1045,7 +1045,7 @@ impl Channel {
         Ok(())
     }
 
-    fn profile(&self) -> Result<PathBuf> {
+    pub(crate) fn profile(&self) -> Result<PathBuf> {
         let install = self
             .install
             .as_ref()

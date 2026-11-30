@@ -170,30 +170,27 @@ The app does not open router ports or create public firewall rules.
 ### Optional: pair NX2Apple with Longshot or TotK
 
 In **Devices > NX2Apple**, choose **Longshot saves** or **TotK Recomp saves**,
-open **Set up NX2Apple directories**, and choose every location yourself:
+then **Choose iCloud folder**. Select the individual game folder containing
+`save.dmsync` for Ocarina of Time (`0400486024DEC000`) or TotK (`0100F2C0115B6000`),
+not its parent iCloud library. That's the only folder you need to choose.
 
-1. **NX2Apple save folder:** the iCloud game folder containing `save.dmsync`
-   for Ocarina of Time (`0400486024DEC000`) or TotK (`0100F2C0115B6000`).
-   Select the individual title folder, not its parent iCloud library.
-2. **Game folder:** the installation containing `longshot.exe` (directly or
-   in `bin`) or `totk.exe`.
-3. **Save profile folder:** Longshot's actual `user` directory or TotK Recomp's
-   actual `profile` directory, containing `save` and `save-tx`. TotK also stores
-   `account.uid` here. This is not an account subfolder.
-4. **NX2Apple backup folder:** a separate local folder, outside the game
-   installation and both save locations.
+Twilight Sync connects and compares the saves automatically. It uses the game's
+installation and save profile already selected in **Game setup**, and keeps
+verified backups in `nx2apple-backups` inside its app data folder. Install or
+locate the PC game first if it is not already set up.
 
-Turn on **Pair NX2Apple**, then choose **Sync now**. The saved connection remembers
+Use **Sync now** to check again. The saved connection remembers
 the last matching account save and suggests the direction when only one side
 changed. Different branches require an explicit choice; timestamps never choose
-a winner. Changing a directory unpairs this connection, so review and pair it
-again after moving or updating the game. No personal paths are bundled or guessed.
-Longshot and TotK pair independently; switching between their controls does not
-change either connection. Existing Longshot paths and pairing remain available.
+a winner. PC paths follow the selected game after an installation change;
+stale replacement approvals are rejected. Longshot and TotK connect independently.
+**Disconnect NX2Apple** keeps saves, the selected folder and backups.
+Previously paired connections retain their explicit paths until you choose
+an iCloud folder again.
 
 **Save and close both games, wait for iCloud, and keep `save.dmsync` available
 offline before approving a replacement.** All six slots are transferred together,
-not merged. Replaced saves have byte-verified ZIP backups in your chosen folder;
+not merged. Replaced saves have byte-verified ZIP backups;
 imports also preserve and clear the old account journal. Other accounts,
 game files and settings stay untouched. No Python installation or external
 transfer-tool folder is needed.

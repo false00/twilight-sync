@@ -176,7 +176,8 @@ fn nx2apple_comparison_shows_each_branchs_game_details_and_unknown_format_warnin
 }
 
 #[test]
-fn nx2apple_device_requires_paths_and_routes_sync_and_conflict_choices() -> Result<()> {
+fn nx2apple_device_asks_only_for_icloud_folder_and_routes_sync_and_conflict_choices() -> Result<()>
+{
     fn reveal(ui: &MainWindow, label: &str) -> Result<()> {
         let scroll = ElementHandle::find_by_element_id(ui, "MainWindow::main-scroll")
             .next()
@@ -211,9 +212,8 @@ fn nx2apple_device_requires_paths_and_routes_sync_and_conflict_choices() -> Resu
     for game in [nx2apple::Game::Longshot, nx2apple::Game::Totk] {
         ui.set_section(2);
         ui.set_nx2apple_paired(false);
-        ui.set_nx2apple_paths_ready(false);
+        ui.set_nx2apple_folder("".into());
         ui.set_nx2apple_direction(0);
-        ui.set_show_nx2apple_setup(false);
         ui.set_nx2apple_game_name(game.name().into());
         ui.set_nx2apple_totk(game == nx2apple::Game::Totk);
         ui.set_nx2apple_available(true);
@@ -224,65 +224,64 @@ fn nx2apple_device_requires_paths_and_routes_sync_and_conflict_choices() -> Resu
         let recorded = toggles.clone();
         ui.on_toggle(move |toggle, value| recorded.borrow_mut().push((toggle, value)));
         flush();
-        reveal(&ui, "Pair NX2Apple")?;
-        let pair = ElementHandle::find_by_accessible_label(&ui, "Pair NX2Apple")
-            .find(|element| {
-                element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Checkbox)
-            })
-            .context("Missing optional NX2Apple pairing control")?;
-        pair.invoke_accessible_default_action();
+        reveal(&ui, "Choose iCloud folder")?;
+        ui.set_nx2apple_available(false);
         flush();
-        assert!(
-            toggles.borrow().is_empty(),
-            "Pairing was allowed before every directory was selected"
-        );
-        let directories = [
-            nx2apple::PathKind::Cloud.label(game),
-            nx2apple::PathKind::Game.label(game),
-            nx2apple::PathKind::User.label(game),
-            nx2apple::PathKind::Backup.label(game),
-        ];
-        ui.set_nx2apple_paths(rows(
-            directories
-                .iter()
-                .map(|title| widgets::DirectoryCard {
-                    title: (*title).into(),
-                    path: r"C:\Chosen by user\A long example directory".into(),
-                })
-                .collect(),
-        ));
-        reveal(&ui, "Set up NX2Apple directories")?;
-        activate(&ui, "Set up NX2Apple directories")?;
+        button(&ui, "Choose iCloud folder")?.invoke_accessible_default_action();
+        flush();
+        assert!(actions.borrow().is_empty());
+        ui.set_nx2apple_available(true);
+        for label in [
+            "Pair NX2Apple".to_owned(),
+            "Set up NX2Apple directories".to_owned(),
+            format!("Choose {} game folder", game.name()),
+            format!(
+                "Choose {} {} folder",
+                game.name(),
+                if game == nx2apple::Game::Longshot {
+                    "user"
+                } else {
+                    "profile"
+                }
+            ),
+            "Choose NX2Apple backup folder".to_owned(),
+        ] {
+            assert!(
+                ElementHandle::find_by_accessible_label(&ui, &label)
+                    .next()
+                    .is_none()
+            );
+        }
         for width in [720.0, 900.0, 1200.0] {
             ui.window().set_size(slint::LogicalSize::new(width, 900.0));
             flush();
-            for (index, title) in directories.iter().enumerate() {
-                let label = format!("Choose {title}");
-                reveal(&ui, &label)?;
-                let control = button(&ui, &label)?;
-                let position = control.absolute_position();
-                let size = control.size();
-                ensure!(
-                    size.height >= 44.0
-                        && position.x >= 0.0
-                        && position.x + size.width <= width + 1.0
-                        && position.y >= 0.0
-                        && position.y + size.height <= 900.0,
-                    "{label} does not fit at {width}px"
-                );
-                activate(&ui, &label)?;
-                assert_eq!(
-                    actions.borrow_mut().pop(),
-                    Some((Action::ChooseNx2applePath, i32::try_from(index)?))
-                );
-            }
+            let label = "Choose iCloud folder";
+            reveal(&ui, label)?;
+            let control = button(&ui, label)?;
+            let position = control.absolute_position();
+            let size = control.size();
+            ensure!(
+                size.height >= 44.0
+                    && position.x >= 0.0
+                    && position.x + size.width <= width + 1.0
+                    && position.y >= 0.0
+                    && position.y + size.height <= 900.0,
+                "{label} does not fit at {width}px"
+            );
+            activate(&ui, label)?;
+            assert_eq!(
+                actions.borrow_mut().pop(),
+                Some((Action::ChooseNx2appleFolder, 0))
+            );
         }
-        ui.set_nx2apple_paths_ready(true);
-        reveal(&ui, "Pair NX2Apple")?;
-        pair.invoke_accessible_default_action();
-        flush();
-        assert_eq!(toggles.borrow_mut().pop(), Some((Toggle::Nx2apple, true)));
+        ui.set_nx2apple_folder(r"C:\iCloud\NX2Apple\A long example game directory".into());
         ui.set_nx2apple_paired(true);
+        reveal(&ui, "Change iCloud folder")?;
+        activate(&ui, "Change iCloud folder")?;
+        assert_eq!(
+            actions.borrow_mut().pop(),
+            Some((Action::ChooseNx2appleFolder, 0))
+        );
         reveal(&ui, "Sync now")?;
         activate(&ui, "Sync now")?;
         assert_eq!(actions.borrow_mut().pop(), Some((Action::Nx2appleCheck, 0)));
@@ -309,6 +308,9 @@ fn nx2apple_device_requires_paths_and_routes_sync_and_conflict_choices() -> Resu
         );
         ui.set_nx2apple_direction(0);
         ui.set_nx2apple_available(true);
+        reveal(&ui, "Disconnect NX2Apple")?;
+        activate(&ui, "Disconnect NX2Apple")?;
+        assert_eq!(toggles.borrow_mut().pop(), Some((Toggle::Nx2apple, false)));
         for (label, index) in [("Longshot saves", 0), ("TotK Recomp saves", 1)] {
             reveal(&ui, label)?;
             activate(&ui, label)?;

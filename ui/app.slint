@@ -8,7 +8,7 @@ export enum Action {
     check-source, reset-source, review-source, compare-source, tool-help, nvidia-terms, amd-terms, prepare-tools, build-source, cancel-source, use-built, open-log,
     setup-dotnet, setup-msys, setup-visual-studio, copy-dotnet, copy-msys, copy-visual-studio, check-release, install-release,
     trust-network, open-pairing, connect-device, reconnect, approve-pairing, reject-pairing, unpair, view-game,
-    select-nx2apple-game, choose-nx2apple-path, nx2apple-check, nx2apple-sync,
+    select-nx2apple-game, choose-nx2apple-folder, nx2apple-check, nx2apple-sync,
     history-refresh, history-older, history-preview, history-restore, close-preview,
     check-app-update, update-app, choose-iso, send-iso, accept-iso, decline-iso, offer-game-file,
     open-texture-site, import-texture-zip, import-texture-folder, import-existing-textures, cancel-textures, activate-texture,
@@ -20,7 +20,6 @@ export enum AppearanceMode { system, light, dark }
 export struct GameCard { title: string, subtitle: string, status: string, installed: bool }
 export struct SaveCard { title: string, kind: string, date: string, hearts: string, rupees: string, played: string, extra: string, warning: string }
 export struct DeviceCard { name: string, detail: string, pairing: bool }
-export struct DirectoryCard { title: string, path: string }
 export struct AttentionCard { game-index: int, title: string, detail: string }
 export struct HistoryCard { id: string, title: string, detail: string, metadata: string, ancestry: string, branch: int, current: bool }
 export struct ToolRow { name: string, detail: string, ready: bool, busy: bool, setup: int }
@@ -326,16 +325,14 @@ export component MainWindow inherits Window {
     in property <bool> nx2apple-totk;
     in property <string> nx2apple-game-name: "Longshot";
     in property <bool> nx2apple-available;
-    in property <bool> nx2apple-paths-ready;
     in property <bool> nx2apple-busy;
     in property <string> nx2apple-status;
-    in property <[DirectoryCard]> nx2apple-paths;
+    in property <string> nx2apple-folder;
     in property <string> nx2apple-local;
     in property <string> nx2apple-cloud;
     in property <[SaveCard]> nx2apple-local-saves;
     in property <[SaveCard]> nx2apple-cloud-saves;
     in property <int> nx2apple-direction;
-    in-out property <bool> show-nx2apple-setup: false;
     in property <bool> startup;
     in property <bool> auto-updates;
     in property <string> app-update;
@@ -1002,44 +999,39 @@ export component MainWindow inherits Window {
                         Surface {
                             VerticalLayout {
                                 padding: 22px; spacing: 12px;
-                                SectionTitle { text: "NX2Apple - optional " + root.nx2apple-game-name + " device"; }
-                                Muted { text: "A saved connection to your iCloud save folder, separate from encrypted PC pairing. Off by default. No background save replacement or remote play lock."; }
+                                SectionTitle { text: "NX2Apple - " + root.nx2apple-game-name + " saves"; }
+                                Muted { text: "Choose this game's iCloud folder containing save.dmsync. PC saves and backups are handled automatically."; }
                                 HorizontalLayout {
                                     spacing: 10px; alignment: start;
                                     CompactActionButton { text: "Longshot saves"; primary: !root.nx2apple-totk; clicked => { root.action(Action.select-nx2apple-game, 0); } }
                                     CompactActionButton { text: "TotK Recomp saves"; primary: root.nx2apple-totk; clicked => { root.action(Action.select-nx2apple-game, 1); } }
                                 }
-                                SwitchRow {
-                                    title: "Pair NX2Apple";
-                                    description: "Choose this game's directories first. Games pair independently; unpairing keeps their saves, paths and backups.";
-                                    checked: root.nx2apple-paired;
-                                    available: root.nx2apple-available && (root.nx2apple-paired || root.nx2apple-paths-ready);
-                                    toggled(value) => { root.toggle(Toggle.nx2apple, value); }
+                                if root.nx2apple-folder != "": DetailBlock {
+                                        title: "ICLOUD SAVE FOLDER";
+                                        text: root.nx2apple-folder;
+                                }
+                                ActionButton {
+                                        text: root.nx2apple-paired ? "Change iCloud folder" : "Choose iCloud folder";
+                                        primary: !root.nx2apple-paired;
+                                        available: root.nx2apple-available;
+                                        clicked => { root.action(Action.choose-nx2apple-folder, 0); }
                                 }
                                 Muted { text: root.nx2apple-status; }
                                 if root.nx2apple-busy: ProgressIndicator { indeterminate: true; }
-                                ActionButton {
-                                    text: root.show-nx2apple-setup ? "Hide NX2Apple directories" : "Set up NX2Apple directories";
-                                    subtle: true;
-                                    clicked => { root.show-nx2apple-setup = !root.show-nx2apple-setup; }
-                                }
-                                if root.show-nx2apple-setup: VerticalLayout {
-                                    spacing: 12px;
-                                    Muted { text: root.nx2apple-totk ? "Choose the TotK iCloud title folder containing save.dmsync, the folder containing totk.exe, its actual profile folder (account.uid, save and save-tx), and a separate backup folder. Changing a directory unpairs only TotK; Longshot and PC pairing stay unchanged." : "NX2Apple uses save.dmsync in the selected save folder. Longshot uses save and save-tx in the selected user folder. Backups must be outside both save folders and the game installation. Changing a directory unpairs only Longshot; paths are never guessed or followed after a game update."; }
-                                    for directory[index] in root.nx2apple-paths: VerticalLayout {
-                                        spacing: 6px;
-                                        DetailBlock { title: directory.title; text: directory.path; }
+                                if root.nx2apple-paired: HorizontalLayout {
+                                        spacing: 10px;
                                         ActionButton {
-                                            text: "Choose " + directory.title;
+                                            text: "Sync now";
+                                            primary: true;
                                             available: root.nx2apple-available;
-                                            clicked => { root.action(Action.choose-nx2apple-path, index); }
+                                            clicked => { root.action(Action.nx2apple-check, 0); }
                                         }
+                                        ActionButton {
+                                            text: "Disconnect NX2Apple";
+                                            subtle: true;
+                                            available: root.nx2apple-available;
+                                            clicked => { root.toggle(Toggle.nx2apple, false); }
                                     }
-                                }
-                                if root.nx2apple-paired: ActionButton {
-                                    text: "Sync now";
-                                    available: root.nx2apple-available;
-                                    clicked => { root.action(Action.nx2apple-check, 0); }
                                 }
                                 if root.nx2apple-local != "" || root.nx2apple-cloud != "": Muted {
                                     text: "Compare verified in-game save dates, playtime and progress below. File/container timestamps are separate and never choose the winning branch. Unsupported save details are labelled unavailable.";
