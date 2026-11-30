@@ -48,6 +48,10 @@ Slint accessibility tests route the single iCloud picker, game selection,
 disconnect and conflict choices at 720, 900 and 1200 logical pixels.
 Legacy explicit configuration is loaded without opting into automatic paths or
 populating the other game's directories.
+Automatic-send tests cover closed-game stability, cached observations, thirty-second
+failure backoff/recovery, safe one-click Sync now exports, byte-verified cloud backups,
+explicit legacy opt-in and refusal to replace initial, changed or missing cloud branches.
+The first-sync action remains visible above long comparison cards.
 No real Longshot, TotK, NX2Apple or iCloud saves are read or modified.
 
 ### TotK program updates

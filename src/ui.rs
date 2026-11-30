@@ -454,15 +454,22 @@ impl Controller {
             }
             Toggle::Startup => self.dispatch(Command::SetStartup(value)),
             Toggle::Updates => self.dispatch(Command::SetAutoUpdateChecks(value)),
-            Toggle::Nx2apple => {
+            Toggle::Nx2apple | Toggle::Nx2appleAutoExport => {
                 let game = self.nx2apple_game();
                 ensure!(
                     model::can_configure_nx2apple(&self.snapshot, game),
                     "Finish the current game session or operation first"
                 );
-                self.dispatch(Command::SetNx2AppleEnabled {
-                    game,
-                    enabled: value,
+                self.dispatch(if toggle == Toggle::Nx2apple {
+                    Command::SetNx2AppleEnabled {
+                        game,
+                        enabled: value,
+                    }
+                } else {
+                    Command::SetNx2AppleAutoExport {
+                        game,
+                        enabled: value,
+                    }
                 })
             }
             Toggle::DiscSharing => self.dispatch(Command::SetIsoEnabled(value)),
@@ -1112,7 +1119,7 @@ impl Controller {
                     model::can_configure_nx2apple(&self.snapshot, game),
                     "Finish the current game session or operation first"
                 );
-                self.dispatch(Command::PreviewNx2Apple(game))
+                self.dispatch(Command::SyncNx2AppleNow(game))
             }
             Action::Nx2appleSync => {
                 let game = self.nx2apple_game();
@@ -2123,6 +2130,7 @@ impl Controller {
         ui.set_nx2apple_game_name(nx_game.name().into());
         ui.set_nx2apple_totk(nx_game == nx2apple::Game::Totk);
         ui.set_nx2apple_paired(nx2apple.enabled);
+        ui.set_nx2apple_auto_export(nx2apple.auto_export);
         ui.set_nx2apple_available(model::can_configure_nx2apple(snapshot, nx_game));
         ui.set_nx2apple_busy(nx_state.busy);
         ui.set_nx2apple_status(nx_state.message.clone().into());

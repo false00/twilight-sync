@@ -12,7 +12,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tempfile::NamedTempFile;
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
@@ -35,6 +35,13 @@ pub enum Game {
 }
 
 impl Game {
+    pub(crate) fn index(self) -> usize {
+        match self {
+            Self::Longshot => 0,
+            Self::Totk => 1,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Longshot => "Longshot",
@@ -88,6 +95,7 @@ pub struct Settings {
     pub user_dir: Option<PathBuf>,
     pub backup_dir: Option<PathBuf>,
     pub automatic_paths: bool,
+    pub auto_export: bool,
     pub base: Option<String>,
 }
 
@@ -110,6 +118,10 @@ impl Settings {
         ensure!(
             !self.enabled || self.configured(),
             "Paired NX2Apple settings must define every directory"
+        );
+        ensure!(
+            !self.auto_export || self.automatic_paths,
+            "Automatic NX2Apple sending requires the selected PC game's managed save paths"
         );
         if let Some(base) = &self.base {
             ensure!(
@@ -286,6 +298,13 @@ pub enum Direction {
     ToGame,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Trigger {
+    Review,
+    SyncNow,
+    Automatic,
+}
+
 impl Direction {
     fn label(self, game: Game) -> &'static str {
         match (self, game) {
@@ -333,6 +352,21 @@ pub struct Preview {
 }
 
 impl Preview {
+    pub(crate) fn can_send_without_choice(&self, settings: &Settings) -> bool {
+        settings.enabled
+            && self.binding == *settings
+            && self.decision == Decision::Send
+            && settings.base.as_ref().is_some_and(|base| {
+                self.cloud
+                    .as_ref()
+                    .is_some_and(|save| &save.fingerprint == base)
+                    && self
+                        .local
+                        .as_ref()
+                        .is_some_and(|save| &save.fingerprint != base)
+            })
+    }
+
     pub fn message(&self) -> String {
         match self.decision {
             Decision::Matching if self.local.is_none() => {
@@ -361,8 +395,10 @@ impl Status {
         let mut state = Self {
             busy: false,
             recovery_pending: false,
-            message: if settings.enabled {
-                "Connected. Sync now to compare saves."
+            message: if settings.enabled && settings.auto_export {
+                "Auto-send is on. PC changes send after the game closes; different branches need your choice."
+            } else if settings.enabled {
+                "Connected. Auto-send is off; Sync now checks for safe PC changes to send."
             } else {
                 "Not connected. Choose this game's iCloud folder to connect."
             }
@@ -374,6 +410,90 @@ impl Status {
             state.message = format!("NX2Apple recovery needs attention: {error:#}");
         }
         state
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct AutoKey {
+    settings: Settings,
+    local_hash: String,
+    installation: PathBuf,
+    cloud: Option<(u64, SystemTime)>,
+}
+
+#[derive(Default)]
+pub(crate) struct AutoExport {
+    observed: Option<(AutoKey, Instant)>,
+    checked: Option<AutoKey>,
+    retry_at: Option<Instant>,
+    pub last_error: Option<String>,
+}
+
+impl AutoExport {
+    pub fn ready(
+        &mut self,
+        settings: &Settings,
+        native: &crate::totk::Status,
+        now: Instant,
+    ) -> Result<bool> {
+        if !settings.enabled
+            || !settings.auto_export
+            || !native.idle_for_external_sync()
+            || !native.installed
+            || native.verification_error.is_some()
+            || native.local_hash.is_none()
+        {
+            self.observed = None;
+            return Ok(false);
+        }
+        if self.retry_at.is_some_and(|retry| now < retry) {
+            return Ok(false);
+        }
+        let cloud_file = settings
+            .cloud_dir
+            .as_ref()
+            .context("The NX2Apple iCloud folder is not configured")?
+            .join("save.dmsync");
+        ensure_safe_path(&cloud_file)?;
+        let cloud = match fs::symlink_metadata(&cloud_file) {
+            Ok(metadata) => Some((metadata.len(), metadata.modified()?)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error).context("Checking NX2Apple cloud-file availability"),
+        };
+        let key = AutoKey {
+            settings: settings.clone(),
+            local_hash: native.local_hash.clone().context("No verified PC save")?,
+            installation: native
+                .install_path
+                .clone()
+                .context("No verified PC installation")?,
+            cloud,
+        };
+        if self
+            .observed
+            .as_ref()
+            .is_none_or(|(previous, _)| previous != &key)
+        {
+            self.observed = Some((key, now));
+            return Ok(false);
+        }
+        let (_, stable_since) = self
+            .observed
+            .as_ref()
+            .context("Missing automatic save observation")?;
+        if now.saturating_duration_since(*stable_since) < Duration::from_secs(2)
+            || self.checked.as_ref() == Some(&key)
+        {
+            return Ok(false);
+        }
+        self.checked = Some(key);
+        Ok(true)
+    }
+
+    pub fn failed(&mut self, now: Instant, detail: String) {
+        self.checked = None;
+        self.retry_at = Some(now + Duration::from_secs(30));
+        self.last_error = Some(detail);
     }
 }
 
@@ -1630,6 +1750,7 @@ pub(crate) mod tests {
                     user_dir: Some(user),
                     backup_dir: Some(backups),
                     automatic_paths: false,
+                    auto_export: false,
                     base: None,
                 },
             })
@@ -1646,6 +1767,43 @@ pub(crate) mod tests {
             fs::write(self.settings.locations()?.cloud_file, archive.encode()?)?;
             Ok(())
         }
+    }
+
+    #[test]
+    fn automatic_checks_wait_for_stable_closed_game_saves_and_back_off_after_failure() -> Result<()>
+    {
+        let fixture = Fixture::for_game(Game::Totk, 1)?;
+        fixture.cloud(2)?;
+        let mut settings = fixture.settings.clone();
+        settings.automatic_paths = true;
+        settings.auto_export = true;
+        let mut native = crate::totk::Status {
+            installed: true,
+            install_path: settings.game_dir.clone(),
+            local_hash: Some("a".repeat(64)),
+            ..crate::totk::Status::default()
+        };
+        let mut automatic = AutoExport::default();
+        let start = Instant::now();
+        assert!(!automatic.ready(&settings, &native, start)?);
+        assert!(!automatic.ready(&settings, &native, start + Duration::from_secs(1))?);
+        assert!(automatic.ready(&settings, &native, start + Duration::from_secs(2))?);
+        assert!(!automatic.ready(&settings, &native, start + Duration::from_secs(20))?);
+        automatic.failed(
+            start + Duration::from_secs(20),
+            "iCloud is unavailable".into(),
+        );
+        assert!(!automatic.ready(&settings, &native, start + Duration::from_secs(49))?);
+        assert!(automatic.ready(&settings, &native, start + Duration::from_secs(50))?);
+        native.running = true;
+        native.local_hash = Some("b".repeat(64));
+        assert!(!automatic.ready(&settings, &native, start + Duration::from_secs(60))?);
+        native.running = false;
+        assert!(!automatic.ready(&settings, &native, start + Duration::from_secs(70))?);
+        assert!(automatic.ready(&settings, &native, start + Duration::from_secs(72))?);
+        settings.auto_export = false;
+        assert!(!automatic.ready(&settings, &native, start + Duration::from_secs(80))?);
+        Ok(())
     }
 
     #[test]

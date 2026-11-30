@@ -486,8 +486,17 @@ $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
         assert_eq!(loaded.nx2apple.base, Some("b".repeat(32)));
         assert!(loaded.nx2apple.enabled);
         assert!(!loaded.nx2apple.automatic_paths);
+        assert!(!loaded.nx2apple.auto_export);
         assert_eq!(loaded.nx2apple_totk.game, crate::nx2apple::Game::Totk);
         assert!(!loaded.nx2apple_totk.enabled && !loaded.nx2apple_totk.configured());
+        value["nx2apple"]["automatic_paths"] = serde_json::Value::Bool(true);
+        atomic_write(
+            &temp.path().join("settings.json"),
+            &serde_json::to_vec(&value)?,
+        )?;
+        let one_folder_settings = Settings::load(temp.path())?;
+        assert!(one_folder_settings.nx2apple.automatic_paths);
+        assert!(!one_folder_settings.nx2apple.auto_export);
         Ok(())
     }
 

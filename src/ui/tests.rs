@@ -276,6 +276,19 @@ fn nx2apple_device_asks_only_for_icloud_folder_and_routes_sync_and_conflict_choi
         }
         ui.set_nx2apple_folder(r"C:\iCloud\NX2Apple\A long example game directory".into());
         ui.set_nx2apple_paired(true);
+        ui.set_nx2apple_auto_export(true);
+        reveal(&ui, "Auto-send PC saves")?;
+        let automatic = ElementHandle::find_by_accessible_label(&ui, "Auto-send PC saves")
+            .find(|element| {
+                element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Checkbox)
+            })
+            .context("Missing automatic PC sending control")?;
+        automatic.invoke_accessible_default_action();
+        flush();
+        assert_eq!(
+            toggles.borrow_mut().pop(),
+            Some((Toggle::Nx2appleAutoExport, false))
+        );
         reveal(&ui, "Change iCloud folder")?;
         activate(&ui, "Change iCloud folder")?;
         assert_eq!(
@@ -285,8 +298,27 @@ fn nx2apple_device_asks_only_for_icloud_folder_and_routes_sync_and_conflict_choi
         reveal(&ui, "Sync now")?;
         activate(&ui, "Sync now")?;
         assert_eq!(actions.borrow_mut().pop(), Some((Action::Nx2appleCheck, 0)));
+        ui.set_nx2apple_local_saves(rows(
+            (1..=6)
+                .map(|slot| widgets::SaveCard {
+                    title: format!("Slot {slot}").into(),
+                    kind: "Synthetic save".into(),
+                    date: "Game save date".into(),
+                    hearts: "4".into(),
+                    rupees: "10".into(),
+                    played: "2h".into(),
+                    extra: "Synthetic details".into(),
+                    warning: "".into(),
+                })
+                .collect(),
+        ));
         ui.set_nx2apple_direction(3);
         flush();
+        let first_choice = button(&ui, &format!("Use {} save", game.name()))?;
+        ensure!(
+            first_choice.absolute_position().y + first_choice.size().height <= 900.0,
+            "The required first-sync choice was hidden below the comparison cards"
+        );
         for (label, index) in [
             (format!("Use {} save", game.name()), 0),
             ("Use NX2Apple save".into(), 1),

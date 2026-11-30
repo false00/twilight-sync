@@ -132,12 +132,28 @@ old approvals if the local paths change. Legacy explicit paths load unchanged
 until an iCloud folder is selected again. Each game retains its own connection
 and common fingerprint; changing one does not reset the other game.
 
-**Sync now** obtains read-only previews. Matching content establishes a separate
-common state; one-sided changes suggest a direction and divergent branches
-require selection. Each replacement requires confirmation that NX2Apple and
-the selected PC game are closed and iCloud is idle. Checks reject stale approvals
-and changes to either container, the account identity, the account save, or its
-journal before commit.
+**Sync now** checks both saves and sends PC changes when the cloud still matches
+the last shared copy. It is not just a preview button. Matching content establishes
+a separate common state; initial differences and divergent branches show their
+save-choice buttons above the comparison cards. Receiving a cloud branch or
+explicitly replacing a different branch still requires confirmation.
+
+New folder connections enable **Auto-send PC saves**. Existing connections
+deserialize with automatic sending off, preserving prior manual behavior until
+the user enables it. Enabling it binds the same selected PC installation/profile
+and app-managed backups used by new connections.
+
+The actor watches verified native-save hashes and cloud-file metadata while
+the selected PC game is closed and all existing session/transfer/update interlocks
+are idle. A changed observation must remain stable for two seconds before a
+background check. Unchanged observations are cached rather than repeatedly reading
+entire saves. Failed checks/sends remain visible and retry no sooner than thirty
+seconds later. Only an existing cloud copy matching a nonempty common fingerprint
+can be automatically replaced; missing cloud files, first-sync differences,
+changed cloud progress and incoming branches require manual review. There is no
+automatic cloud-to-PC import. Both automatic sends and explicit replacements use
+the same byte-verified backups, full-content rereads and stale-approval checks,
+including account identity and journal changes before commit.
 
 The native Rust adapter reads/writes DMSYNC v1 for OoT title `0400486024DEC000`
 and TotK title `0100F2C0115B6000`, using the native depth-first record order and SHA-256
@@ -182,7 +198,8 @@ remains available; the manager never discards these recovery files.
 This connection does not use Twilight Sync's LAN encryption or play-reservation
 protocol. iCloud remains responsible for delivery and Apple conflict handling;
 no remote state, in-game compatibility, or successful upload is implied by local
-byte verification. There are no background replacements. Unpairing retains
+byte verification. Close NX2Apple while playing on the PC; an offline Apple save
+that has not reached iCloud cannot be detected by the manager. Unpairing retains
 directories, saves and backups. Choosing another iCloud folder reconnects only
 that game and resets its common state. Other games and encrypted PC pairing stay unchanged.
 

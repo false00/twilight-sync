@@ -143,6 +143,13 @@ pub(super) fn game_status(snapshot: &Snapshot, game: GameId) -> &'static str {
         "Finishing previous session"
     } else if conflict {
         "Two save branches to compare"
+    } else if nx.is_some_and(|state| {
+        state
+            .preview
+            .as_ref()
+            .is_some_and(|preview| preview.decision != crate::sync_policy::Decision::Matching)
+    }) {
+        "NX2Apple save choice needed"
     } else if saves_match(snapshot, game) {
         "Saves synchronized"
     } else if !installed(snapshot, game) {
@@ -209,16 +216,7 @@ pub(super) fn can_configure_nx2apple(snapshot: &Snapshot, game: crate::nx2apple:
         && !snapshot.source.busy
         && !snapshot.nx2apple_busy()
         && !nx.recovery_pending
-        && !state.running
-        && !state.remote_running
-        && !state.updating
-        && !state.busy
-        && !state.pending
-        && !state.launch_pending
-        && !state.recovery_pending
-        && !state.release_pending
-        && state.lock.is_none()
-        && state.remote_lock.is_none()
+        && state.idle_for_external_sync()
 }
 
 pub(super) fn can_locate(snapshot: &Snapshot, game: GameId) -> bool {
@@ -955,6 +953,27 @@ mod tests {
                 game_status(&state, game.id()),
                 "NX2Apple recovery needs attention"
             );
+            let fixture = crate::nx2apple::tests::Fixture::for_game(game, 1)?;
+            fixture.cloud(2)?;
+            *state.settings.nx2apple_settings_mut(game) = fixture.settings.clone();
+            let nx = if game == crate::nx2apple::Game::Totk {
+                &mut state.nx2apple_totk
+            } else {
+                &mut state.nx2apple
+            };
+            nx.recovery_pending = false;
+            nx.preview = Some(crate::nx2apple::preview(&fixture.settings, "PC")?);
+            assert_eq!(
+                game_status(&state, game.id()),
+                "NX2Apple save choice needed"
+            );
+            let native = if game == crate::nx2apple::Game::Totk {
+                &mut state.totk
+            } else {
+                &mut state.triforce
+            };
+            native.running = true;
+            assert_eq!(game_status(&state, game.id()), "Playing on this PC");
         }
         Ok(())
     }

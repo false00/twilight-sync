@@ -409,6 +409,21 @@ pub struct Status {
     pub comparison_verified: bool,
 }
 
+impl Status {
+    pub(crate) fn idle_for_external_sync(&self) -> bool {
+        !self.running
+            && !self.remote_running
+            && !self.updating
+            && !self.busy
+            && !self.pending
+            && !self.launch_pending
+            && !self.recovery_pending
+            && !self.release_pending
+            && self.lock.is_none()
+            && self.remote_lock.is_none()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SlotSummary {

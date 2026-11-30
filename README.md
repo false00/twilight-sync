@@ -181,8 +181,19 @@ locate the PC game first if it is not already set up.
 
 Use **Sync now** to check again. The saved connection remembers
 the last matching account save and suggests the direction when only one side
-changed. Different branches require an explicit choice; timestamps never choose
-a winner. PC paths follow the selected game after an installation change;
+changed. It also sends safe PC changes when the cloud copy still matches the
+last shared save. Different branches require an explicit choice; the save-choice
+buttons appear above the comparison cards, and timestamps never choose a winner.
+For the first sync, choose the PC or NX2Apple save if the existing copies differ.
+
+New connections enable **Auto-send PC saves**. After the PC game closes and the
+files settle, changed PC saves are backed up and sent automatically only while
+the cloud copy still matches the last shared save. Close NX2Apple while playing
+on the PC and leave Twilight Sync running. Cloud changes are never automatically
+received into the PC game. Previously paired connections keep auto-send off
+until you explicitly enable it.
+
+PC paths follow the selected game after an installation change;
 stale replacement approvals are rejected. Longshot and TotK connect independently.
 **Disconnect NX2Apple** keeps saves, the selected folder and backups.
 Previously paired connections retain their explicit paths until you choose
@@ -200,7 +211,8 @@ without `account.uid` require recovery instead of guessing an account.
 
 NX2Apple pairing is optional and off by default. It is a folder connection,
 not an encrypted LAN peer: it cannot detect Apple gameplay, reserve play there,
-or verify iCloud upload/download. There are no automatic background replacements.
+or verify iCloud upload/download. Automatic PC sending never replaces a changed
+cloud branch and never chooses the first winner between different existing saves.
 After exporting, wait for Apple to download the save; choose the cloud save if
 NX2Apple reports a local/cloud conflict. Existing PC pairing is unchanged.
 

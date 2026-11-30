@@ -15,7 +15,7 @@ export enum Action {
     disable-textures, recover-textures, refresh-textures, open-data, open-licenses,
     app-release-notes, official-help, project-link, preview-scenario, export-preview, create-desktop-shortcut, quit
 }
-export enum Toggle { source-mode, source-consent, managed-tools, renodx, fsr, nvidia, shaders, startup, updates, disc-sharing, texture-consent, game-file-sharing, key-sharing, nx2apple }
+export enum Toggle { source-mode, source-consent, managed-tools, renodx, fsr, nvidia, shaders, startup, updates, disc-sharing, texture-consent, game-file-sharing, key-sharing, nx2apple, nx2apple-auto-export }
 export enum AppearanceMode { system, light, dark }
 export struct GameCard { title: string, subtitle: string, status: string, installed: bool }
 export struct SaveCard { title: string, kind: string, date: string, hearts: string, rupees: string, played: string, extra: string, warning: string }
@@ -322,6 +322,7 @@ export component MainWindow inherits Window {
     in property <string> public-key;
     in-out property <bool> show-peer-identity: false;
     in property <bool> nx2apple-paired;
+    in property <bool> nx2apple-auto-export;
     in property <bool> nx2apple-totk;
     in property <string> nx2apple-game-name: "Longshot";
     in property <bool> nx2apple-available;
@@ -1007,30 +1008,51 @@ export component MainWindow inherits Window {
                                     CompactActionButton { text: "TotK Recomp saves"; primary: root.nx2apple-totk; clicked => { root.action(Action.select-nx2apple-game, 1); } }
                                 }
                                 if root.nx2apple-folder != "": DetailBlock {
-                                        title: "ICLOUD SAVE FOLDER";
-                                        text: root.nx2apple-folder;
+                                    title: "ICLOUD SAVE FOLDER";
+                                    text: root.nx2apple-folder;
                                 }
                                 ActionButton {
-                                        text: root.nx2apple-paired ? "Change iCloud folder" : "Choose iCloud folder";
-                                        primary: !root.nx2apple-paired;
-                                        available: root.nx2apple-available;
-                                        clicked => { root.action(Action.choose-nx2apple-folder, 0); }
+                                    text: root.nx2apple-paired ? "Change iCloud folder" : "Choose iCloud folder";
+                                    primary: !root.nx2apple-paired;
+                                    available: root.nx2apple-available;
+                                    clicked => { root.action(Action.choose-nx2apple-folder, 0); }
+                                }
+                                if root.nx2apple-paired: SwitchRow {
+                                    title: "Auto-send PC saves";
+                                    description: "Send after this game closes, with backups. Close NX2Apple while playing here; conflicting progress always asks.";
+                                    checked: root.nx2apple-auto-export;
+                                    available: root.nx2apple-available;
+                                    toggled(value) => { root.toggle(Toggle.nx2apple-auto-export, value); }
                                 }
                                 Muted { text: root.nx2apple-status; }
                                 if root.nx2apple-busy: ProgressIndicator { indeterminate: true; }
                                 if root.nx2apple-paired: HorizontalLayout {
-                                        spacing: 10px;
-                                        ActionButton {
-                                            text: "Sync now";
-                                            primary: true;
-                                            available: root.nx2apple-available;
-                                            clicked => { root.action(Action.nx2apple-check, 0); }
-                                        }
-                                        ActionButton {
-                                            text: "Disconnect NX2Apple";
-                                            subtle: true;
-                                            available: root.nx2apple-available;
-                                            clicked => { root.toggle(Toggle.nx2apple, false); }
+                                    spacing: 10px;
+                                    ActionButton {
+                                        text: "Sync now";
+                                        primary: true;
+                                        available: root.nx2apple-available;
+                                        clicked => { root.action(Action.nx2apple-check, 0); }
+                                    }
+                                    ActionButton {
+                                        text: "Disconnect NX2Apple";
+                                        subtle: true;
+                                        available: root.nx2apple-available;
+                                        clicked => { root.toggle(Toggle.nx2apple, false); }
+                                    }
+                                }
+                                if root.nx2apple-direction > 0: VerticalLayout {
+                                    spacing: 10px;
+                                    Muted { text: "Save and close NX2Apple and " + root.nx2apple-game-name + ", wait for iCloud, and keep save.dmsync available offline. Choose a complete save below when asked; every replacement has a verified backup."; }
+                                    if root.nx2apple-direction == 1 || root.nx2apple-direction == 3: ActionButton {
+                                        text: root.nx2apple-direction == 3 ? "Use " + root.nx2apple-game-name + " save" : "Send to NX2Apple";
+                                        available: root.nx2apple-available && root.nx2apple-paired;
+                                        clicked => { root.action(Action.nx2apple-sync, 0); }
+                                    }
+                                    if root.nx2apple-direction == 2 || root.nx2apple-direction == 3: ActionButton {
+                                        text: root.nx2apple-direction == 3 ? "Use NX2Apple save" : "Receive from NX2Apple";
+                                        available: root.nx2apple-available && root.nx2apple-paired;
+                                        clicked => { root.action(Action.nx2apple-sync, 1); }
                                     }
                                 }
                                 if root.nx2apple-local != "" || root.nx2apple-cloud != "": Muted {
@@ -1049,20 +1071,6 @@ export component MainWindow inherits Window {
                                     kind: save.kind; date: save.date;
                                     hearts: save.hearts; rupees: save.rupees; played: save.played;
                                     extra: save.extra; warning: save.warning;
-                                }
-                                if root.nx2apple-direction > 0: VerticalLayout {
-                                    spacing: 10px;
-                                    Muted { text: "Save and close NX2Apple and " + root.nx2apple-game-name + ", wait for iCloud, and keep save.dmsync available offline. Replacements include all six slots, not a merge. Every replacement has a verified backup."; }
-                                    if root.nx2apple-direction == 1 || root.nx2apple-direction == 3: ActionButton {
-                                        text: root.nx2apple-direction == 3 ? "Use " + root.nx2apple-game-name + " save" : "Send to NX2Apple";
-                                        available: root.nx2apple-available && root.nx2apple-paired;
-                                        clicked => { root.action(Action.nx2apple-sync, 0); }
-                                    }
-                                    if root.nx2apple-direction == 2 || root.nx2apple-direction == 3: ActionButton {
-                                        text: root.nx2apple-direction == 3 ? "Use NX2Apple save" : "Receive from NX2Apple";
-                                        available: root.nx2apple-available && root.nx2apple-paired;
-                                        clicked => { root.action(Action.nx2apple-sync, 1); }
-                                    }
                                 }
                             }
                         }
