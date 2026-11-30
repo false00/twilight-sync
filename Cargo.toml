@@ -1,9 +1,9 @@
 [package]
 name = "twilight-sync"
-version = "0.20.0"
+version = "0.21.0"
 edition = "2024"
 rust-version = "1.95"
-description = "Encrypted LAN and optional NX2Apple save sync, plus source builds for Dusklight, TotK Recomp, Triforce and Longshot"
+description = "Encrypted LAN and optional NX2Apple save sync, plus source builds for Dusklight, TotK Recomp and Longshot"
 license = "MIT"
 repository = "https://github.com/false00/twilight-sync"
 homepage = "https://github.com/false00/twilight-sync"

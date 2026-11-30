@@ -75,6 +75,9 @@ impl Game {
                 );
                 return Ok(binary);
             }
+            if !triforce {
+                return Ok(directory.join("longshot.exe"));
+            }
         }
         let executable = directory.join(self.executable_name());
         if self == Self::Triforce && executable.try_exists()? {

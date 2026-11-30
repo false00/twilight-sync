@@ -67,6 +67,115 @@ fn fixture() -> Result<MainWindow> {
 }
 
 #[test]
+fn connection_indicator_is_centered_with_header_controls_at_every_window_width() -> Result<()> {
+    let ui = fixture()?;
+    for width in [720.0, 900.0, 1200.0] {
+        ui.window().set_size(slint::LogicalSize::new(width, 900.0));
+        for (text, connected, connecting) in [
+            ("Offline", false, false),
+            ("Reconnecting…", false, true),
+            ("Connected · LENOVO-GO", true, false),
+            ("Connected · A longer paired computer name", true, false),
+        ] {
+            ui.set_connection(text.into());
+            ui.set_connected(connected);
+            ui.set_connecting(connecting);
+            flush();
+            let status = ElementHandle::find_by_accessible_label(&ui, text)
+                .next()
+                .context("Missing header connection indicator")?;
+            let about = button(&ui, "About")?;
+            let position = status.absolute_position();
+            let size = status.size();
+            let center = position.y + size.height / 2.0;
+            let about_center = about.absolute_position().y + about.size().height / 2.0;
+            ensure!(
+                (center - about_center).abs() <= 1.0,
+                "Connection indicator is not centered at {width}px ({text}): {center} vs {about_center}"
+            );
+            ensure!(
+                position.x >= 0.0
+                    && position.x + size.width < about.absolute_position().x
+                    && about.absolute_position().x + about.size().width <= width,
+                "Connection indicator overlaps the header controls at {width}px ({text})"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn nx2apple_comparison_shows_each_branchs_game_details_and_unknown_format_warnings() -> Result<()> {
+    let ui = fixture()?;
+    ui.set_section(2);
+    ui.set_nx2apple_paired(true);
+    ui.set_nx2apple_available(true);
+    ui.set_nx2apple_local("File/container timestamp: 2026-11-29T21:00:00Z".into());
+    ui.set_nx2apple_cloud("File/container timestamp: 2026-11-28T21:00:00Z".into());
+    let known = widgets::SaveCard {
+        title: "Slot 1".into(),
+        kind: "Manual save".into(),
+        date: "2026-11-17 01:20 · game clock".into(),
+        hearts: "12".into(),
+        rupees: "888".into(),
+        played: "40h 42m".into(),
+        extra: "Location MainField".into(),
+        warning: "".into(),
+    };
+    let unknown = widgets::SaveCard {
+        title: "Slot 2".into(),
+        kind: "Save slot".into(),
+        date: "Save date unavailable".into(),
+        hearts: "Unavailable".into(),
+        rupees: "Unavailable".into(),
+        played: "Unavailable".into(),
+        extra: "4 files".into(),
+        warning: "Save details unavailable: unsupported save format".into(),
+    };
+    ui.set_nx2apple_local_saves(rows(vec![known]));
+    ui.set_nx2apple_cloud_saves(rows(vec![unknown]));
+    let scroll = ElementHandle::find_by_element_id(&ui, "MainWindow::main-scroll")
+        .next()
+        .context("Missing NX comparison scroll view")?;
+    for game in [nx2apple::Game::Longshot, nx2apple::Game::Totk] {
+        ui.set_nx2apple_game_name(game.name().into());
+        ui.set_nx2apple_totk(game == nx2apple::Game::Totk);
+        for width in [720.0, 900.0, 1200.0] {
+            ui.window().set_size(slint::LogicalSize::new(width, 900.0));
+            for label in [
+                format!("{} · Slot 1", game.name()),
+                "2026-11-17 01:20 · game clock".into(),
+                "40h 42m".into(),
+                "NX2Apple · Slot 2".into(),
+                "Save details unavailable: unsupported save format".into(),
+            ] {
+                scroll.scroll(0.0, 5000.0);
+                flush();
+                let mut visible = None;
+                for _ in 0..30 {
+                    if let Some(element) =
+                        ElementHandle::find_by_accessible_label(&ui, &label).next()
+                    {
+                        visible = Some(element);
+                        break;
+                    }
+                    scroll.scroll(0.0, -150.0);
+                    flush();
+                }
+                let element =
+                    visible.with_context(|| format!("Missing NX comparison detail {label:?}"))?;
+                let position = element.absolute_position();
+                ensure!(
+                    position.x >= 0.0 && position.x + element.size().width <= width,
+                    "NX comparison detail {label:?} overflows at {width}px"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn nx2apple_device_requires_paths_and_routes_sync_and_conflict_choices() -> Result<()> {
     fn reveal(ui: &MainWindow, label: &str) -> Result<()> {
         let scroll = ElementHandle::find_by_element_id(ui, "MainWindow::main-scroll")
@@ -213,6 +322,52 @@ fn nx2apple_device_requires_paths_and_routes_sync_and_conflict_choices() -> Resu
 }
 
 #[test]
+fn totk_source_fsr_support_routes_opt_in_and_license_review_and_blocks_busy_controls() -> Result<()>
+{
+    let ui = fixture()?;
+    ui.set_selected_game(1);
+    ui.set_section(1);
+    flush();
+    ui.set_source_mode(true);
+    ui.set_setup_step(2);
+    let toggles = Rc::new(RefCell::new(Vec::new()));
+    let recorded = toggles.clone();
+    ui.on_toggle(move |toggle, value| recorded.borrow_mut().push((toggle, value)));
+    let actions = Rc::new(RefCell::new(Vec::new()));
+    let recorded = actions.clone();
+    ui.on_action(move |action, index| recorded.borrow_mut().push((action, index)));
+    flush();
+    let scroll = ElementHandle::find_by_element_id(&ui, "MainWindow::main-scroll")
+        .next()
+        .context("Missing TotK source-build scroll view")?;
+    scroll.scroll(0.0, -400.0);
+    flush();
+    let fsr = ElementHandle::find_by_accessible_label(&ui, "AMD FSR 4 / 4.1 support")
+        .find(|element| {
+            element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Checkbox)
+        })
+        .context("Missing TotK source-build AMD FSR opt-in")?;
+    fsr.invoke_accessible_default_action();
+    flush();
+    assert_eq!(toggles.borrow_mut().pop(), Some((Toggle::Fsr, true)));
+    activate(&ui, "Review AMD SDK terms")?;
+    assert_eq!(actions.borrow_mut().pop(), Some((Action::AmdTerms, 0)));
+    ui.set_can_manage(false);
+    flush();
+    fsr.invoke_accessible_default_action();
+    flush();
+    assert!(toggles.borrow().is_empty());
+    ui.set_source_mode(false);
+    flush();
+    assert!(
+        !ElementHandle::find_by_accessible_label(&ui, "AMD FSR 4 / 4.1 support")
+            .any(|element| element.accessible_role()
+                == Some(i_slint_backend_testing::AccessibleRole::Checkbox))
+    );
+    Ok(())
+}
+
+#[test]
 fn totk_dlss_support_is_available_for_official_and_source_setup_and_routes_consent() -> Result<()> {
     let ui = fixture()?;
     ui.set_selected_game(1);
@@ -268,19 +423,22 @@ fn oot_project_controls_fit_beside_play_and_select_the_project_in_setup() -> Res
         for section in [0, 1] {
             ui.set_section(section);
             flush();
-            for label in ["Triforce", "Longshot"] {
-                let element = button(&ui, label)?;
-                let position = element.absolute_position();
-                let size = element.size();
-                ensure!(
-                    position.x >= 0.0 && position.x + size.width <= width + 1.0,
-                    "{label} overflows at {width}px: {position:?} {size:?}"
-                );
-                ensure!(
-                    size.height >= 44.0,
-                    "OOT project selector lost its touch target"
-                );
-            }
+            assert!(
+                !ElementHandle::find_by_accessible_label(&ui, "Triforce")
+                    .any(|element| element.accessible_role()
+                        == Some(i_slint_backend_testing::AccessibleRole::Button))
+            );
+            let element = button(&ui, "Longshot")?;
+            let position = element.absolute_position();
+            let size = element.size();
+            ensure!(
+                position.x >= 0.0 && position.x + size.width <= width + 1.0,
+                "Longshot overflows at {width}px: {position:?} {size:?}"
+            );
+            ensure!(
+                size.height >= 44.0,
+                "OOT project selector lost its touch target"
+            );
             if section == 0 {
                 let selector = button(&ui, "Longshot")?;
                 ensure!(
@@ -297,11 +455,14 @@ fn oot_project_controls_fit_beside_play_and_select_the_project_in_setup() -> Res
                 Some((Action::SelectOotProject, 1))
             );
             ui.set_longshot(true);
-            activate(&ui, "Triforce")?;
+            ui.set_needs_longshot(true);
+            flush();
+            activate(&ui, "Switch to Longshot")?;
             assert_eq!(
                 actions.borrow_mut().pop(),
-                Some((Action::SelectOotProject, 0))
+                Some((Action::SelectOotProject, 1))
             );
+            ui.set_needs_longshot(false);
         }
     }
     Ok(())

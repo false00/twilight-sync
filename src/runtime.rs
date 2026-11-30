@@ -2444,6 +2444,13 @@ impl Engine {
     }
 
     fn begin_source_operation(&mut self, game: protocol::GameId, building: bool) -> Result<()> {
+        if game == protocol::GameId::Triforce {
+            self.source
+                .preferences
+                .triforce
+                .oot_project
+                .require_enabled()?;
+        }
         ensure!(
             self.source.preferences_valid,
             "Reset invalid source-build preferences before continuing"
@@ -2488,6 +2495,7 @@ impl Engine {
     fn activate_source(&mut self, built: &source_build::Built) -> Result<()> {
         self.require_source_idle()?;
         if built.game == protocol::GameId::Triforce {
+            source_build::OotProject::from_executable(&built.executable)?.require_enabled()?;
             ensure!(
                 source_build::OotProject::from_executable(&built.executable)?
                     == self.source.preferences.triforce.oot_project,
@@ -2753,6 +2761,23 @@ impl Engine {
             "Wait for the current app update or source build"
         );
         let connected = self.native_supported(game);
+        if game == protocol::GameId::Triforce
+            && matches!(
+                &command,
+                NativeCommand::Launch { .. } | NativeCommand::Continue { .. }
+            )
+        {
+            self.source
+                .preferences
+                .triforce
+                .oot_project
+                .require_enabled()?;
+            ensure!(
+                source_build::OotProject::from_executable(&self.triforce.executable()?)?
+                    == source_build::OotProject::Longshot,
+                "Triforce is no longer available for play. Switch to or locate Longshot first; existing saves are retained."
+            );
+        }
         let frames = match command {
             NativeCommand::Refresh => {
                 self.native_channel(game)?.refresh()?;
@@ -2791,6 +2816,7 @@ impl Engine {
             }
             NativeCommand::SetExecutable(path) => {
                 if game == protocol::GameId::Triforce {
+                    source_build::OotProject::from_executable(&path)?.require_enabled()?;
                     ensure!(
                         source_build::OotProject::from_executable(&path)?
                             == self.source.preferences.triforce.oot_project,
@@ -2936,6 +2962,7 @@ impl Engine {
                 });
             }
             Command::SelectOotProject(project) => {
+                project.require_enabled()?;
                 ensure!(
                     self.source.preferences_valid && !self.source.busy,
                     "Finish the source operation or reset invalid preferences first"
@@ -3001,7 +3028,6 @@ impl Engine {
                     "Finish or cancel the source operation before resetting preferences"
                 );
                 let mut preferences = source_build::Preferences::default();
-                preferences.triforce.oot_project = self.source.preferences.triforce.oot_project;
                 preferences.triforce_install = self.source.preferences.triforce_install.clone();
                 preferences.longshot_install = self.source.preferences.longshot_install.clone();
                 preferences.persist(&self.root)?;
@@ -8281,10 +8307,14 @@ mod tests {
             h.left.source.preferences.triforce.oot_project,
             source_build::OotProject::Longshot
         );
-        h.left.command(Command::SelectOotProject(
-            source_build::OotProject::Triforce,
-        ))?;
-        assert_eq!(h.left.triforce.executable()?, triforce.join("Triforce.exe"));
+        assert!(
+            h.left
+                .command(Command::SelectOotProject(
+                    source_build::OotProject::Triforce,
+                ))
+                .is_err()
+        );
+        assert_eq!(h.left.triforce.executable()?, longshot.join("longshot.exe"));
         assert_eq!(
             crate::triforce::snapshot(&triforce.join("user"))?.map(|save| save.hash),
             crate::triforce::snapshot(&longshot.join("user"))?.map(|save| save.hash)
@@ -8300,8 +8330,8 @@ mod tests {
         let longshot = h.left.root.join("Longshot");
         let triforce = h.left.root.join("Triforce");
         for (root, executable, marker) in [
-            (&longshot, "longshot.exe", 7),
-            (&triforce, "Triforce.exe", 2),
+            (&triforce, "Triforce.exe", 7),
+            (&longshot, "longshot.exe", 2),
         ] {
             fs::create_dir_all(root.join("romfs"))?;
             fs::write(root.join("image.bin"), b"synthetic game data")?;
@@ -8309,13 +8339,12 @@ mod tests {
             crate::triforce::tests::seed(&root.join("user"), marker)?;
         }
         let source =
-            crate::triforce::snapshot(&longshot.join("user"))?.context("Missing source fixture")?;
+            crate::triforce::snapshot(&triforce.join("user"))?.context("Missing source fixture")?;
         let target =
-            crate::triforce::snapshot(&triforce.join("user"))?.context("Missing target fixture")?;
+            crate::triforce::snapshot(&longshot.join("user"))?.context("Missing target fixture")?;
         let dusklight = h.left.current_hash()?;
         let transfers = h.left.root.join("triforce-transfers");
         fs::create_dir_all(&transfers)?;
-        h.left.source.preferences.triforce.oot_project = source_build::OotProject::Longshot;
         h.left.source.preferences.longshot_install = Some(longshot.clone());
         h.left.source.preferences.triforce_install = Some(triforce.clone());
         let token = "c".repeat(64);
@@ -8337,12 +8366,12 @@ mod tests {
                     "lock": lock,
                     "peer": h.right.identity.public,
                     "release": if reserved { None } else { Some(&token) },
-                    "install": longshot,
+                    "install": triforce,
                 }))?,
             )?;
             h.left.triforce = totk::Channel::for_game(
                 transfers.clone(),
-                Ok(longshot.clone()),
+                Ok(triforce.clone()),
                 crate::native::Game::Triforce,
             );
             h.left
@@ -8350,25 +8379,26 @@ mod tests {
                 .identify(&h.left.identity.public, h.left.audit.username());
             h.left.triforce.bind_peer(&h.right.identity.public)?;
             h.left.triforce.refresh()?;
+            h.left.source.preferences.triforce.oot_project = source_build::OotProject::Triforce;
             let switched = h.left.command(Command::SelectOotProject(
-                source_build::OotProject::Triforce,
+                source_build::OotProject::Longshot,
             ));
             if reserved {
                 assert!(switched.is_err());
                 assert!(h.left.require_source_idle().is_err());
-                assert_eq!(h.left.triforce.executable()?, longshot.join("longshot.exe"));
+                assert_eq!(h.left.triforce.executable()?, triforce.join("Triforce.exe"));
                 assert_eq!(
-                    crate::triforce::snapshot(&triforce.join("user"))?.map(|save| save.hash),
+                    crate::triforce::snapshot(&longshot.join("user"))?.map(|save| save.hash),
                     Some(target.hash.clone())
                 );
             } else {
                 switched?;
-                assert_eq!(h.left.triforce.executable()?, triforce.join("Triforce.exe"));
+                assert_eq!(h.left.triforce.executable()?, longshot.join("longshot.exe"));
                 assert_eq!(
                     source_build::Preferences::load(&h.left.root)?
                         .triforce
                         .oot_project,
-                    source_build::OotProject::Triforce
+                    source_build::OotProject::Longshot
                 );
                 let persisted: serde_json::Value =
                     serde_json::from_slice(&fs::read(transfers.join("session.json"))?)?;
@@ -8377,14 +8407,14 @@ mod tests {
                 assert_eq!(persisted["peer"], h.right.identity.public);
                 assert!(h.left.triforce.status.release_pending);
                 assert_eq!(
-                    crate::triforce::snapshot(&triforce.join("user"))?.map(|save| save.hash),
+                    crate::triforce::snapshot(&longshot.join("user"))?.map(|save| save.hash),
                     Some(source.hash.clone())
                 );
                 h.left.require_source_idle()?;
             }
             assert_eq!(h.left.current_hash()?, dusklight);
             assert_eq!(
-                crate::triforce::snapshot(&longshot.join("user"))?.map(|save| save.hash),
+                crate::triforce::snapshot(&triforce.join("user"))?.map(|save| save.hash),
                 Some(source.hash.clone())
             );
         }
@@ -8397,10 +8427,6 @@ mod tests {
         for (native, project) in [
             (
                 crate::native::Game::Totk,
-                source_build::OotProject::Triforce,
-            ),
-            (
-                crate::native::Game::Triforce,
                 source_build::OotProject::Triforce,
             ),
             (
@@ -8840,6 +8866,86 @@ mod tests {
     }
 
     #[test]
+    fn retired_triforce_commands_cannot_launch_locate_build_or_activate_the_legacy_install()
+    -> Result<()> {
+        let mut h = Harness::new(Some(variant(1)), None)?;
+        let game = protocol::GameId::Triforce;
+        let previous = h.left.root.join("legacy-oot");
+        let staged = h.left.root.join("staged-legacy-oot");
+        for (directory, progress) in [(&previous, 3), (&staged, 7)] {
+            crate::triforce::tests::seed(&directory.join("user"), progress)?;
+            fs::write(directory.join("Triforce.exe"), b"synthetic compiled game")?;
+            fs::write(directory.join("image.bin"), b"synthetic game data")?;
+            fs::create_dir(directory.join("romfs"))?;
+        }
+        h.left.triforce = totk::Channel::for_game(
+            h.left.root.join("triforce-transfers"),
+            Ok(previous.clone()),
+            crate::native::Game::Triforce,
+        );
+        h.left.triforce.refresh()?;
+        let before = crate::triforce::snapshot(&previous.join("user"))?.map(|save| save.hash);
+        let staged_hash = crate::triforce::snapshot(&staged.join("user"))?.map(|save| save.hash);
+        let built = source_build::Built {
+            game,
+            executable: staged.join("Triforce.exe"),
+            directory: staged.clone(),
+            tag: "v0.4.0".into(),
+            commit: "a".repeat(40),
+            sha256: files::sha256(b"synthetic compiled game"),
+            source: None,
+            log: h.left.root.join("legacy.log"),
+            expected_save: staged_hash.clone(),
+        };
+        for project in [
+            source_build::OotProject::Triforce,
+            source_build::OotProject::Longshot,
+        ] {
+            h.left.source.preferences.triforce.oot_project = project;
+            for command in [
+                NativeCommand::Launch { local_only: true },
+                NativeCommand::Continue {
+                    expected: before.clone(),
+                },
+                NativeCommand::SetExecutable(previous.join("Triforce.exe")),
+            ] {
+                let error = h
+                    .left
+                    .native_command(game, command)
+                    .err()
+                    .context("A retired Triforce command was accepted")?;
+                assert!(error.to_string().contains("no longer"));
+            }
+            let error = h
+                .left
+                .activate_source(&built)
+                .err()
+                .context("A retired Triforce build was activated")?;
+            assert!(error.to_string().contains("no longer a supported"));
+        }
+        h.left.source.preferences.triforce.oot_project = source_build::OotProject::Triforce;
+        for building in [false, true] {
+            let error = h
+                .left
+                .begin_source_operation(game, building)
+                .err()
+                .context("A retired Triforce source operation was started")?;
+            assert!(error.to_string().contains("no longer a supported"));
+            assert!(!h.left.source.busy && !h.left.install_busy);
+        }
+        assert_eq!(h.left.triforce.executable()?, previous.join("Triforce.exe"));
+        assert_eq!(
+            crate::triforce::snapshot(&previous.join("user"))?.map(|save| save.hash),
+            before
+        );
+        assert_eq!(
+            crate::triforce::snapshot(&staged.join("user"))?.map(|save| save.hash),
+            staged_hash
+        );
+        Ok(())
+    }
+
+    #[test]
     fn paired_play_defers_source_activation_and_preserves_latest_progress() -> Result<()> {
         let mut h = Harness::new(Some(variant(1)), None)?;
         let game = protocol::GameId::Triforce;
@@ -8847,7 +8953,7 @@ mod tests {
         let next = h.left.root.join("next-oot");
         for directory in [&previous, &next] {
             crate::triforce::tests::seed(&directory.join("user"), 3)?;
-            fs::write(directory.join("Triforce.exe"), b"synthetic compiled game")?;
+            fs::write(directory.join("longshot.exe"), b"synthetic compiled game")?;
             fs::write(directory.join("image.bin"), b"synthetic game data")?;
             fs::create_dir(directory.join("romfs"))?;
         }
@@ -8870,7 +8976,7 @@ mod tests {
             game,
             result: Ok(source_build::Built {
                 game,
-                executable: next.join("Triforce.exe"),
+                executable: next.join("longshot.exe"),
                 directory: next.clone(),
                 tag: "v0.5.0".into(),
                 commit: "a".repeat(40),
@@ -8885,7 +8991,7 @@ mod tests {
             Some(source_build::Completion::NeedsActivation(game))
         );
         assert!(h.left.source.error.is_none());
-        assert_eq!(h.left.triforce.executable()?, previous.join("Triforce.exe"));
+        assert_eq!(h.left.triforce.executable()?, previous.join("longshot.exe"));
         assert!(h.left.command(Command::ActivateSourceBuild(game)).is_err());
         assert_eq!(
             crate::triforce::snapshot(&next.join("user"))?.map(|save| save.hash),
@@ -8900,7 +9006,7 @@ mod tests {
             h.left.source.completion,
             Some(source_build::Completion::Ready(game))
         );
-        assert_eq!(h.left.triforce.executable()?, next.join("Triforce.exe"));
+        assert_eq!(h.left.triforce.executable()?, next.join("longshot.exe"));
         assert_eq!(
             crate::triforce::snapshot(&next.join("user"))?.map(|save| save.hash),
             latest

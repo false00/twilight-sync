@@ -33,7 +33,7 @@ pub(super) fn subtitle(game: GameId) -> &'static str {
     match game {
         GameId::Dusklight => "Dusklight · a twilight adventure",
         GameId::Totk => "TotK Recomp · a world beyond the clouds",
-        GameId::Triforce => "Triforce · an adventure through time",
+        GameId::Triforce => "Longshot · an adventure through time",
     }
 }
 
@@ -87,6 +87,9 @@ pub(super) fn saves_match(snapshot: &Snapshot, game: GameId) -> bool {
 }
 
 pub(super) fn game_status(snapshot: &Snapshot, game: GameId) -> &'static str {
+    if game == GameId::Triforce && needs_longshot(snapshot) {
+        return "Longshot setup required";
+    }
     let nx = match game {
         GameId::Totk => Some(&snapshot.nx2apple_totk),
         GameId::Triforce => Some(&snapshot.nx2apple),
@@ -282,7 +285,24 @@ pub(super) fn app_update_blocker(snapshot: &Snapshot) -> Option<&'static str> {
 }
 
 pub(super) fn source_blocker(snapshot: &Snapshot) -> Option<&'static str> {
+    if snapshot.source.game == Some(GameId::Triforce)
+        && snapshot.source.preferences.triforce.oot_project
+            != crate::source_build::OotProject::Longshot
+    {
+        return Some(
+            "Triforce builds are disabled. Select Longshot before checking or building source.",
+        );
+    }
     source_operation_blocker(snapshot, false)
+}
+
+pub(super) fn needs_longshot(snapshot: &Snapshot) -> bool {
+    snapshot.source.preferences.triforce.oot_project != crate::source_build::OotProject::Longshot
+        || (snapshot.triforce.installed
+            && snapshot.triforce.executable.as_ref().is_some_and(|path| {
+                path.file_name()
+                    .is_some_and(|name| !name.eq_ignore_ascii_case("longshot.exe"))
+            }))
 }
 
 pub(super) fn source_activation_blocker(snapshot: &Snapshot) -> Option<&'static str> {
@@ -372,6 +392,11 @@ fn native_session_blocker<'a>(snapshot: &Snapshot, state: &'a totk::Status) -> O
 pub(super) fn play_blocker(snapshot: &Snapshot, game: GameId) -> Option<&str> {
     if snapshot.layout_recovery {
         return Some("Game folder recovery needs attention before playing or syncing.");
+    }
+    if game == GameId::Triforce && needs_longshot(snapshot) {
+        return Some(
+            "Triforce is no longer a play/build option. Switch to or locate Longshot; legacy files and saves stay intact.",
+        );
     }
     if game == GameId::Triforce
         && snapshot.triforce.installed
@@ -859,6 +884,31 @@ mod tests {
         let snapshot = backend.snapshot()?;
         backend.command(crate::runtime::Command::Shutdown)?;
         Ok(snapshot)
+    }
+
+    #[test]
+    fn longshot_only_ui_blocks_legacy_triforce_play_without_losing_saved_selection() -> Result<()> {
+        let mut state = snapshot()?;
+        state.triforce = totk::Status {
+            checked: true,
+            installed: true,
+            executable: Some(std::path::PathBuf::from(r"C:\Legacy\Triforce.exe")),
+            ..totk::Status::default()
+        };
+        state.source.preferences.triforce.oot_project = crate::source_build::OotProject::Triforce;
+        assert!(needs_longshot(&state));
+        assert!(play_blocker(&state, GameId::Triforce).is_some());
+        assert_eq!(
+            game_status(&state, GameId::Triforce),
+            "Longshot setup required"
+        );
+        state.source.preferences.triforce.oot_project = crate::source_build::OotProject::Longshot;
+        assert!(needs_longshot(&state));
+        state.triforce.executable =
+            Some(std::path::PathBuf::from(r"C:\Games\Longshot\longshot.exe"));
+        assert!(!needs_longshot(&state));
+        assert!(play_blocker(&state, GameId::Triforce).is_none());
+        Ok(())
     }
 
     #[test]

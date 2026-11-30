@@ -1,4 +1,4 @@
-use crate::{files::ensure_safe_path, native, protocol::GameId, totk};
+use crate::{files::ensure_safe_path, native, totk};
 use anyhow::{Result, ensure};
 use std::{
     fs,
@@ -8,7 +8,7 @@ use std::{
 pub(crate) const ACCOUNT: u128 = 0x5a3c_9e1f_0b7d_2468_0000_0000_0000_0001;
 
 pub fn default_install() -> Result<PathBuf> {
-    crate::install::default_directory(GameId::Triforce)
+    crate::source_build::OotProject::Longshot.directory()
 }
 
 pub fn ensure_stopped() -> Result<()> {

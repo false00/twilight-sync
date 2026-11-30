@@ -38,7 +38,7 @@ It does not include game assets, saves, disc images, or a copy of Dusklight.
 | Dusklight updates | Verified releases, stable Games folders, recorded versions and retained previous installations |
 | TotK Recomp updates | Verify the official setup and automatically rebuild an existing native installation, with play and save sync paused |
 | Source builds | Stable-tag/commit review, installed-version comparisons, upstream diffs, approved tools and local inputs |
-| Triforce saves | Separate native save channel with common-base sync, branches, history, restore and durable protected play |
+| Longshot saves | Native OOT save channel with common-base sync, branches, history, restore and durable protected play |
 | Optional NX2Apple devices | Independent Longshot and TotK/iCloud folder pairing with user-defined directories, common-state comparison, explicit replacements and verified backups |
 | Texture library | Creator-download workflow for Henriko's 4K/1080p packs, authorized local HD imports, and safe per-user switching |
 
@@ -110,6 +110,12 @@ received or created save selects its supported regional Card A filename.
 
 ### Optional NX2Apple folder pairing
 
+Longshot is the only supported OOT installation/build choice. Triforce is
+retired from the UI and new source operations. Old Triforce receipts, save
+formats and protocol IDs remain readable; existing files are not deleted.
+An explicit **Switch to Longshot** action handles older selections with verified
+progress transfer and target backups, rather than silently overwriting Longshot.
+
 **Devices > NX2Apple** offers independent, default-off Longshot and TotK Recomp
 folder connections. Choose the game, then explicitly choose its NX2Apple title
 save folder, game installation, save profile and separate backup directory.
@@ -150,6 +156,12 @@ corrupt/truncated containers, `save_device` data and guest-name attributes.
 Recognized OoT and TotK slot metadata is checked with the existing native decoders before
 replacement; malformed known layouts are refused rather than copied into a
 healthy account. Unknown versions still require in-game compatibility checks.
+The NX2Apple preview uses the same per-slot progress cards as PC comparisons:
+in-game save date, playtime, hearts, rupees and supported location/stamina details.
+Unknown details are explicitly unavailable. The account's file/container
+timestamp is labelled separately; it is not proof of the latest gameplay.
+Sync direction still uses the last common content fingerprint. Different
+branches require choosing one complete account, never a timestamp-based merge.
 Each tree is bounded to 10,000 entries and 512 MiB. ZIP backups are byte-verified
 before replacement; a neighboring JSON record marks verified completion.
 An import failure restores the original account and journal where possible;
@@ -889,7 +901,11 @@ The flow:
    `totk-shaders.json` records the folder, shader list and drivers it warmed.
    Only save profiles are retained: Twilight Sync then removes `.twilight-sync-backup-*`
    folders, version folders built before the active executable, and unused build
-   workspaces. The selected Triforce and Longshot installs and newer builds that
+   workspaces. A verified source promotion may leave only an empty version
+   wrapper after the old container was already cleaned; its migration backup
+   does not need another installation receipt at the backup root. The replacement
+   program must still exist, and remaining old saves are preserved before removal.
+   The selected Triforce and Longshot installs and newer builds that
    await activation stay, including after restarting Twilight Sync. Their
    receipts and mod rebuild commands protect the workspaces they need, as the
    active TotK build's do. Version folders whose age cannot be established are

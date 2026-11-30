@@ -28,7 +28,7 @@ handheld with private, encrypted save sharing over your home network.
 
 | Twilight Princess | Tears of the Kingdom | Ocarina of Time |
 |:---:|:---:|:---:|
-| [Dusklight](https://twilitrealm.dev/) | [TotK Recomp](https://github.com/valentderah/totk-pc-recomp) | [Triforce](https://git.triforceproject.com/triforce/source) / [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot) |
+| [Dusklight](https://twilitrealm.dev/) | [TotK Recomp](https://github.com/valentderah/totk-pc-recomp) | [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot) |
 
 *Original adventure artwork used in the interface. Games, Nintendo artwork,
 ROMs, and console keys are not included.*
@@ -41,11 +41,12 @@ ROMs, and console keys are not included.*
   touch-friendly controls for your desktop or handheld.
 - **Your choice of installation.** Use official releases where supported,
   or review a source revision and build your own copy.
-- **Choose your OOT project.** Switch between Triforce and Longshot beside Play
-  or in Game setup. Both build locally from source and update independently.
-  Switching carries verified progress across, with backups of replaced saves.
+- **Longshot for OOT.** Longshot is the only supported Ocarina of Time project.
+  Triforce builds and selection are retired. Existing Triforce files, saves and
+  history are retained; the legacy **Switch to Longshot** action asks before
+  carrying progress over and backs up any replaced target save.
   A completed OOT session awaiting your offline PC's acknowledgment does not
-  block switching.
+  block that approved switch.
 - **Bring your own game files once.** Explicitly approve encrypted transfers of
   OOT `.nup` and TotK base/update `.nsp` files between your paired PCs.
   Console `prod.keys` has a separate, default-off permission and approvals.
@@ -116,7 +117,7 @@ Open **Game setup**, choose a game, and select an installation method:
 | --- | :---: | :---: | --- |
 | **Dusklight** | Yes | Yes | Your supported Twilight Princess GameCube disc dump for gameplay; compiling the engine itself needs no game assets |
 | **TotK Recomp** | Yes | Yes | Your base game, supported update, and your console's `prod.keys` |
-| **Triforce / OoT** | Source workflow | Yes | Your supported `.nup`, or retained `romfs` and `exefs` files from an existing installation |
+| **Longshot / OoT** | Source workflow | Yes | Your supported `.nup`, or retained `romfs` and `exefs` files from an existing installation |
 
 First-time official TotK setup runs **inside the managed workflow**. Select
 your local inputs and choose **Install / update**—there is no separate manual
@@ -129,7 +130,7 @@ files become setup inputs, not automatic installations. Console-key transfers
 require separate approval and save an unencrypted local file. Only share your
 own games and keys with your own trusted paired PC.
 
-Managed games use stable `Games\Dusklight`, `Games\TotKRecomp`, and `Games\Triforce`
+Managed games use stable `Games\Dusklight`, `Games\TotKRecomp`, and `Games\Longshot`
 folders. Existing managed version folders migrate when games, reservations and
 transfers are idle. The previous container, superseded versions and old build
 workspaces are then removed rather than kept as backups. Custom
@@ -221,6 +222,15 @@ Choose **Build from source** in **Game setup**, then follow three focused steps:
 Approval applies to the exact revision and build settings. Changing either
 requires a fresh review.
 
+For **TotK source builds**, the build review includes optional **AMD FSR 4 / 4.1
+support**. Review AMD's SDK terms before enabling it. TotK v0.5.1's source
+installer downloads both AMD Vulkan runtime DLLs; Twilight Sync verifies that
+both are present and valid Windows x64 files before selecting the build.
+An incomplete AMD download is an explicit build failure, not a ready installation.
+Radeon RX 9000 is recommended; choose upscaling modes inside TotK.
+AMD Anti-Lag 2 support is compiled from upstream source using the staged Vulkan
+headers, not a separately launched installer.
+
 For manual paired transfers, open **Settings > Game-file transfers** and choose
 **Dusklight** (ISO/RVZ), **TotK** (NSP/console keys), or **OOT** (NUP). It reuses
 the build's selected files. Enable the matching permission on both PCs, then
@@ -243,7 +253,7 @@ but normal gameplay does not start as part of the build.
 Newer builds awaiting activation and their mod-rebuild workspaces are kept,
 including after restarting Twilight Sync.
 
-Triforce builds include their required Vulkan/SDL and movie/audio dependencies.
+Longshot builds include their required Vulkan/SDL and movie/audio dependencies.
 Optional graphics controls are separate from what the game needs to run.
 Codec SDK data comes from **Takoroka/ffmpeg-av1**, not FFmpeg.org; a matching
 checksum is not source-to-binary attestation.

@@ -5,7 +5,7 @@ export enum Action {
     select-oot-project,
     play, sync-save, setup, locate-game, refresh, compare, continue-local,
     use-local, use-remote, accept-save, decline-save, recover, approve-recovery, decline-recovery,
-    check-source, reset-source, review-source, compare-source, tool-help, nvidia-terms, prepare-tools, build-source, cancel-source, use-built, open-log,
+    check-source, reset-source, review-source, compare-source, tool-help, nvidia-terms, amd-terms, prepare-tools, build-source, cancel-source, use-built, open-log,
     setup-dotnet, setup-msys, setup-visual-studio, copy-dotnet, copy-msys, copy-visual-studio, check-release, install-release,
     trust-network, open-pairing, connect-device, reconnect, approve-pairing, reject-pairing, unpair, view-game,
     select-nx2apple-game, choose-nx2apple-path, nx2apple-check, nx2apple-sync,
@@ -258,6 +258,7 @@ export component MainWindow inherits Window {
     in-out property <int> branch-choice: -1;
     in property <bool> source-mode;
     in property <bool> longshot;
+    in property <bool> needs-longshot;
     in property <bool> source-busy;
     in property <bool> source-building;
     in property <bool> build-complete;
@@ -331,6 +332,8 @@ export component MainWindow inherits Window {
     in property <[DirectoryCard]> nx2apple-paths;
     in property <string> nx2apple-local;
     in property <string> nx2apple-cloud;
+    in property <[SaveCard]> nx2apple-local-saves;
+    in property <[SaveCard]> nx2apple-cloud-saves;
     in property <int> nx2apple-direction;
     in-out property <bool> show-nx2apple-setup: false;
     in property <bool> startup;
@@ -450,7 +453,10 @@ export component MainWindow inherits Window {
                     Muted { text: root.demo-mode ? "PREVIEW · EXAMPLE DATA" : "YOUR LIBRARY, IN SYNC"; font-size: 9px; }
                 }
                 Rectangle { horizontal-stretch: 1; background: transparent; }
-                StatusBadge { text: root.connection; tint: root.connected ? Theme.success : root.connecting || root.pairing-code != "" ? Theme.accent : Theme.muted; }
+                VerticalLayout {
+                    alignment: center; horizontal-stretch: 0;
+                    StatusBadge { text: root.connection; tint: root.connected ? Theme.success : root.connecting || root.pairing-code != "" ? Theme.accent : Theme.muted; }
+                }
                 ActionButton { text: "About"; min-width: 64px; max-width: 80px; horizontal-stretch: 0; subtle: true; clicked => { root.about-open = true; } }
             }
         }
@@ -605,10 +611,9 @@ export component MainWindow inherits Window {
                                     VerticalLayout { spacing: 4px; horizontal-stretch: 1; SectionTitle { text: root.game-title; } Muted { text: root.game-subtitle; font-size: 12px; } }
                                     StatusBadge { text: root.game-status; tint: root.saves-match ? Theme.success : root.has-conflict || root.recovery-needed || root.pending-save ? Theme.warning : Theme.accent; }
                                 }
-                                if root.selected-game == 2: HorizontalLayout {
+                                if root.selected-game == 2: VerticalLayout {
                                     spacing: 10px;
-                                    ActionButton { text: "Triforce"; primary: !root.longshot; available: root.can-manage; clicked => { root.action(Action.select-oot-project, 0); } }
-                                    ActionButton { text: "Longshot"; primary: root.longshot; available: root.can-manage; clicked => { root.action(Action.select-oot-project, 1); } }
+                                    ActionButton { text: root.needs-longshot ? "Switch to Longshot" : "Longshot"; primary: true; available: root.can-manage; clicked => { root.action(Action.select-oot-project, 1); } }
                                 }
                                 HorizontalLayout {
                                     spacing: 10px;
@@ -758,12 +763,22 @@ export component MainWindow inherits Window {
                                     text: "Review NVIDIA SDK terms"; subtle: true;
                                     clicked => { root.action(Action.nvidia-terms, 0); }
                                 }
+                                if root.selected-game == 1 && root.source-mode && root.setup-step == 2: SwitchRow {
+                                    title: "AMD FSR 4 / 4.1 support";
+                                    description: "Have the TotK source installer download both AMD Vulkan runtime DLLs. RX 9000 recommended; upscaling modes stay in TotK's settings.";
+                                    checked: root.fsr; available: root.can-manage;
+                                    toggled(value) => { root.toggle(Toggle.fsr, value); }
+                                }
+                                if root.selected-game == 1 && root.source-mode && root.setup-step == 2: ActionButton {
+                                    text: "Review AMD SDK terms"; subtle: true;
+                                    clicked => { root.action(Action.amd-terms, 0); }
+                                }
                             }
                         }
                         if root.selected-game == 2: HorizontalLayout {
                             spacing: 10px;
-                            ActionButton { text: "Triforce"; primary: !root.longshot; available: root.can-manage; clicked => { root.action(Action.select-oot-project, 0); } }
-                            ActionButton { text: "Longshot"; primary: root.longshot; available: root.can-manage; clicked => { root.action(Action.select-oot-project, 1); } }
+                            ActionButton { text: root.needs-longshot ? "Switch to Longshot" : "Longshot"; primary: true; available: root.can-manage; clicked => { root.action(Action.select-oot-project, 1); } }
+                            if root.needs-longshot: Muted { text: "Triforce is retired. Existing files and saves are kept; switching progress to Longshot requires approval."; }
                         }
                         if root.source-mode: HorizontalLayout {
                             spacing: 10px;
@@ -883,7 +898,6 @@ export component MainWindow inherits Window {
                                 if root.selected-game == 2 && root.advanced-source: VerticalLayout {
                                     spacing: 6px;
                                     Muted { text: "Vulkan, SDL and movie/audio codecs are included. Codec binaries are supplied by Takoroka/ffmpeg-av1, not FFmpeg.org; checksums do not prove source-to-binary safety."; }
-                                    if !root.longshot: SwitchRow { title: "RenoDX HDR"; description: "Upstream default; downloads shader/compiler dependencies."; checked: root.renodx; available: root.can-manage; toggled(value) => { root.toggle(Toggle.renodx, value); } }
                                     SwitchRow { title: "AMD FSR 4"; checked: root.fsr; available: root.can-manage; toggled(value) => { root.toggle(Toggle.fsr, value); } }
                                     SwitchRow { title: "NVIDIA DLSS / frame generation"; description: "Enable only after reviewing and accepting NVIDIA's SDK terms."; checked: root.nvidia; available: root.can-manage; toggled(value) => { root.toggle(Toggle.nvidia, value); } }
                                     ActionButton { text: "Review NVIDIA SDK terms"; clicked => { root.action(Action.nvidia-terms, 0); } }
@@ -1027,8 +1041,23 @@ export component MainWindow inherits Window {
                                     available: root.nx2apple-available;
                                     clicked => { root.action(Action.nx2apple-check, 0); }
                                 }
+                                if root.nx2apple-local != "" || root.nx2apple-cloud != "": Muted {
+                                    text: "Compare verified in-game save dates, playtime and progress below. File/container timestamps are separate and never choose the winning branch. Unsupported save details are labelled unavailable.";
+                                }
                                 if root.nx2apple-local != "": DetailBlock { title: root.nx2apple-game-name + " COMPLETE ACCOUNT SAVE"; text: root.nx2apple-local; }
+                                for save in root.nx2apple-local-saves: SaveProgress {
+                                    title: root.nx2apple-game-name + " · " + save.title;
+                                    kind: save.kind; date: save.date;
+                                    hearts: save.hearts; rupees: save.rupees; played: save.played;
+                                    extra: save.extra; warning: save.warning;
+                                }
                                 if root.nx2apple-cloud != "": DetailBlock { title: "NX2APPLE COMPLETE ACCOUNT SAVE"; text: root.nx2apple-cloud; }
+                                for save in root.nx2apple-cloud-saves: SaveProgress {
+                                    title: "NX2Apple · " + save.title;
+                                    kind: save.kind; date: save.date;
+                                    hearts: save.hearts; rupees: save.rupees; played: save.played;
+                                    extra: save.extra; warning: save.warning;
+                                }
                                 if root.nx2apple-direction > 0: VerticalLayout {
                                     spacing: 10px;
                                     Muted { text: "Save and close NX2Apple and " + root.nx2apple-game-name + ", wait for iCloud, and keep save.dmsync available offline. Replacements include all six slots, not a merge. Every replacement has a verified backup."; }

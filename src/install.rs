@@ -93,7 +93,7 @@ impl Version {
     }
 
     pub fn compare_url(&self, game: GameId, commit: &str) -> Option<String> {
-        self.compare_project_url(game, crate::source_build::OotProject::Triforce, commit)
+        self.compare_project_url(game, crate::source_build::OotProject::default(), commit)
     }
 
     pub fn compare_project_url(

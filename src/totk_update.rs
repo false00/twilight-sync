@@ -24,6 +24,12 @@ const STDOUT: &str = "twilight-update.jsonl";
 const STDERR: &str = "twilight-update-stderr.log";
 pub(crate) const DLSS_DLL: &str = "nvngx_dlss.dll";
 pub(crate) const DLSS_LICENSE: &str = "https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt";
+pub(crate) const FSR_DLLS: [&str; 2] = [
+    "amd_fidelityfx_loader_vk.dll",
+    "amd_fidelityfx_upscaler_vk.dll",
+];
+pub(crate) const FSR_LICENSE: &str =
+    "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/v2.4.0/docs/license.md";
 
 #[derive(Deserialize)]
 struct Installation {
@@ -295,6 +301,21 @@ pub(crate) fn verify_dlss_runtime(destination: &Path, requested: bool) -> Result
                 "NVIDIA DLSS was requested, but TotK setup did not produce a valid Windows x64 {DLSS_DLL}. A supported NVIDIA RTX GPU and a successful SDK download are required. Retry setup or disable DLSS support."
             )
         })?;
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_fsr_runtime(destination: &Path, requested: bool) -> Result<()> {
+    if requested {
+        for name in FSR_DLLS {
+            let path = destination.join(name);
+            ensure_safe_path(&path)?;
+            crate::self_update::validate_pe(&path).with_context(|| {
+                format!(
+                    "AMD FSR was requested, but TotK setup did not produce a valid Windows x64 {name}. Both AMD loader and upscaler DLLs are required; retry the SDK download or disable AMD FSR support."
+                )
+            })?;
+        }
     }
     Ok(())
 }
@@ -589,6 +610,32 @@ mod tests {
                 assert_eq!(args.contains(&std::ffi::OsStr::new("--keys")), fresh);
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn requested_fsr_runtime_requires_both_windows_x64_dlls() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        verify_fsr_runtime(temp.path(), false)?;
+        assert!(verify_fsr_runtime(temp.path(), true).is_err());
+        let mut pe = vec![0; 90];
+        pe[..2].copy_from_slice(b"MZ");
+        pe[60..64].copy_from_slice(&64_u32.to_le_bytes());
+        pe[64..68].copy_from_slice(b"PE\0\0");
+        pe[68..70].copy_from_slice(&0x8664_u16.to_le_bytes());
+        pe[88..90].copy_from_slice(&0x20b_u16.to_le_bytes());
+        fs::write(temp.path().join(FSR_DLLS[0]), &pe)?;
+        let error = verify_fsr_runtime(temp.path(), true)
+            .err()
+            .context("A partial AMD runtime must not be accepted")?;
+        assert!(format!("{error:#}").contains(FSR_DLLS[1]));
+        fs::write(temp.path().join(FSR_DLLS[1]), b"not a DLL")?;
+        assert!(verify_fsr_runtime(temp.path(), true).is_err());
+        fs::write(temp.path().join(FSR_DLLS[1]), &pe)?;
+        verify_fsr_runtime(temp.path(), true)?;
+        pe[68..70].copy_from_slice(&0x14c_u16.to_le_bytes());
+        fs::write(temp.path().join(FSR_DLLS[0]), pe)?;
+        assert!(verify_fsr_runtime(temp.path(), true).is_err());
         Ok(())
     }
 

@@ -612,6 +612,115 @@ mod tests {
     }
 
     #[test]
+    fn source_promotion_retires_receiptless_containers_and_preserves_saves_for_all_games()
+    -> Result<()> {
+        for (game, name, executable, save) in [
+            (
+                GameId::Totk,
+                "TotKRecomp",
+                "totk.exe",
+                "profile\\save\\account\\progress.sav",
+            ),
+            (
+                GameId::Dusklight,
+                "Dusklight",
+                "dusklight.exe",
+                "data\\MemoryCardA.USA.raw",
+            ),
+            (
+                GameId::Triforce,
+                "Longshot",
+                "longshot.exe",
+                "user\\save\\account\\progress.sav",
+            ),
+        ] {
+            let temp = tempfile::tempdir()?;
+            let manager = temp.path().join("manager");
+            let destination = temp.path().join("Games").join(name);
+            let from = destination
+                .join("source-v1.0.0-aaaaaaaaaaaa-Abc123")
+                .join("game");
+            fs::create_dir_all(&manager)?;
+            for (directory, bytes) in [
+                (&from, b"current progress".as_slice()),
+                (&destination, b"older progress".as_slice()),
+            ] {
+                let path = directory.join(save);
+                fs::create_dir_all(path.parent().context("Missing fixture save parent")?)?;
+                fs::write(path, bytes)?;
+            }
+            let program = b"verified fixture, never executed";
+            let executable_path = from.join(executable);
+            fs::write(&executable_path, program)?;
+            atomic_write(
+                &from.join("twilight-source.json"),
+                &serde_json::to_vec(&serde_json::json!({
+                    "version": 1, "game": game, "oot_project": "longshot",
+                    "tag": "v1.0.0", "commit": "a".repeat(40),
+                    "sha256": sha256(program),
+                }))?,
+            )?;
+            atomic_write(
+                &manager.join("settings.json"),
+                &serde_json::to_vec(&serde_json::json!({
+                    "game_exe": executable_path,
+                }))?,
+            )?;
+            let built = source_build::Built {
+                game,
+                executable: executable_path.clone(),
+                directory: from.clone(),
+                tag: "v1.0.0".into(),
+                commit: "a".repeat(40),
+                sha256: sha256(program),
+                source: None,
+                log: manager.join("unused.log"),
+                expected_save: None,
+            };
+            let migration = prepare(
+                &manager,
+                game,
+                &from,
+                &executable_path,
+                &destination,
+                None,
+                &manager.join("profile"),
+            )?
+            .context("The fixture source promotion was not recognized")?;
+            migration.apply(|| Ok(()))?;
+            let old = migration
+                .source_backup(&built)
+                .context("Missing verified promotion backup")?;
+            migration.finish(&manager)?;
+            assert!(!old.directory.join("twilight-source.json").exists());
+            let active = destination.join(executable);
+            let moved = manager.join("temporarily-moved-program");
+            fs::rename(&active, &moved)?;
+            let error = old
+                .compact(&manager)
+                .err()
+                .context("Cleanup accepted a missing replacement")?;
+            assert!(
+                error
+                    .to_string()
+                    .contains("replacement program was not found")
+            );
+            assert!(old.directory.exists());
+            fs::rename(&moved, &active)?;
+            old.compact(&manager)?;
+            assert!(!old.directory.exists());
+            let archive = fs::read_dir(manager.join("retired-saves"))?
+                .next()
+                .context("Missing retired progress archive")??
+                .path();
+            assert_eq!(fs::read(archive.join(save))?, b"older progress");
+            assert_eq!(fs::read(destination.join(save))?, b"current progress");
+            assert_eq!(fs::read(active)?, program);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn source_promotion_preserves_saves_and_removes_all_old_non_save_files() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let (manager, destination, from) = setup(temp.path())?;

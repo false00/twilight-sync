@@ -320,13 +320,13 @@ impl SourceBackup {
             self.directory != root && self.directory != root.join("apps"),
             "Cleanup requires a specific retired installation folder"
         );
-        if let Some(replacement) = &self.replacement {
-            ensure_safe_path(replacement)?;
-            ensure!(
-                replacement.is_file(),
-                "The replacement program was not found"
-            );
-        }
+        let promoted = self.destination.join(&self.executable);
+        let replacement = self.replacement.as_deref().unwrap_or(&promoted);
+        ensure_safe_path(replacement)?;
+        ensure!(
+            replacement.is_file(),
+            "The replacement program was not found"
+        );
         let mut protected = vec![self.destination.clone()];
         for path in metadata_paths(root)
             .into_iter()
@@ -396,8 +396,9 @@ impl SourceBackup {
         {
             totk_update::installed_release(&self.directory)?;
         } else {
+            // Same-session migrations prove ownership even after cleanup removed the container's receipt.
             ensure!(
-                wrapper.is_some(),
+                wrapper.is_some() || self.replacement.is_none(),
                 "Cannot verify ownership of {}: no supported installation receipt.",
                 self.directory.display()
             );
@@ -844,6 +845,36 @@ mod tests {
             assert_eq!(read, b"old progress".len() as u64);
             assert!(detail.contains("without comparing game assets"));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn receiptless_previous_installations_do_not_inherit_migration_ownership() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let previous = root.join("apps").join("unverified-old-install");
+        let current = root.join("Games").join("TotKRecomp");
+        let old = seed_source(&previous, GameId::Totk, "longshot", "totk.exe")?;
+        fs::remove_file(previous.join("twilight-source.json"))?;
+        fs::create_dir(previous.join("profile"))?;
+        fs::write(
+            previous.join("profile").join("keep"),
+            b"unverified progress",
+        )?;
+        let active = seed_source(&current, GameId::Totk, "longshot", "totk.exe")?;
+        let cleanup = SourceBackup::previous(root, &current, GameId::Totk, &old, &active, vec![])
+            .context("Missing previous-install fixture")?;
+        let error = cleanup
+            .compact(root)
+            .err()
+            .context("An unverified previous installation was removed")?;
+        assert!(error.to_string().contains("Cannot verify ownership"));
+        assert!(old.is_file() && active.is_file());
+        assert_eq!(
+            fs::read(previous.join("profile").join("keep"))?,
+            b"unverified progress"
+        );
+        assert!(!root.join("retired-saves").exists());
         Ok(())
     }
 

@@ -32,12 +32,20 @@ const SCRATCH: &str = "scratch";
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OotProject {
-    #[default]
     Triforce,
+    #[default]
     Longshot,
 }
 
 impl OotProject {
+    pub fn require_enabled(self) -> Result<()> {
+        ensure!(
+            self == Self::Longshot,
+            "Triforce is no longer a supported game/build option. Select Longshot; existing Triforce files and saves are retained."
+        );
+        Ok(())
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Triforce => "Triforce",
@@ -76,6 +84,10 @@ impl OotProject {
     }
 }
 
+fn legacy_oot_project() -> OotProject {
+    OotProject::Triforce
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Method {
@@ -87,6 +99,7 @@ pub enum Method {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Preference {
+    #[serde(default = "legacy_oot_project")]
     pub oot_project: OotProject,
     pub method: Method,
     pub managed_tools: bool,
@@ -105,7 +118,7 @@ pub struct Preference {
 impl Default for Preference {
     fn default() -> Self {
         Self {
-            oot_project: OotProject::Triforce,
+            oot_project: OotProject::Longshot,
             method: Method::Official,
             managed_tools: true,
             jobs: 0,
@@ -198,9 +211,12 @@ impl Preferences {
 
     pub fn set(&mut self, game: GameId, preference: Preference) -> Result<()> {
         validate_preference(&preference)?;
+        if game == GameId::Triforce {
+            preference.oot_project.require_enabled()?;
+        }
         ensure!(
             game != GameId::Triforce || preference.method == Method::Source,
-            "Triforce is managed as a source build"
+            "Longshot is managed as a source build"
         );
         match game {
             GameId::Dusklight => self.dusklight = preference,
@@ -230,7 +246,7 @@ impl Preferences {
         }
         ensure!(
             preferences.triforce.method == Method::Source,
-            "Triforce requires the source-build method"
+            "Ocarina of Time requires the source-build method"
         );
         for path in [&preferences.triforce_install, &preferences.longshot_install]
             .into_iter()
@@ -375,7 +391,7 @@ fn repository(game: GameId) -> &'static str {
 }
 
 pub fn source_url(game: GameId) -> String {
-    project_source_url(game, OotProject::Triforce)
+    project_source_url(game, OotProject::Longshot)
 }
 
 pub fn project_source_url(game: GameId, project: OotProject) -> String {
@@ -525,10 +541,13 @@ fn triforce_tag(tags: Vec<Tag>) -> Result<(String, String)> {
 }
 
 pub fn check(game: GameId) -> Result<(Plan, Vec<Prerequisite>)> {
-    check_project(game, OotProject::Triforce)
+    check_project(game, OotProject::Longshot)
 }
 
 pub fn check_project(game: GameId, project: OotProject) -> Result<(Plan, Vec<Prerequisite>)> {
+    if game == GameId::Triforce {
+        project.require_enabled()?;
+    }
     let (tag, commit) = match game {
         GameId::Dusklight | GameId::Totk => github_latest(repository(game))?,
         GameId::Triforce => match project {
@@ -700,6 +719,9 @@ pub fn validate_inputs(
     preference: &Preference,
     previous: Option<&Path>,
 ) -> Result<()> {
+    if game == GameId::Triforce {
+        preference.oot_project.require_enabled()?;
+    }
     recipes::validate_input_paths(game, preference, previous)
 }
 
@@ -932,6 +954,9 @@ pub fn verify_activation(
     previous: Option<&Path>,
     executable: Option<&Path>,
 ) -> Result<()> {
+    if built.game == GameId::Triforce {
+        OotProject::from_executable(&built.executable)?.require_enabled()?;
+    }
     games_stopped()?;
     let previous = previous
         .map(Path::to_path_buf)
@@ -955,6 +980,9 @@ pub(crate) fn prepare_activation(
     previous: Option<&Path>,
     executable: Option<&Path>,
 ) -> Result<Option<PathBuf>> {
+    if built.game == GameId::Triforce {
+        OotProject::from_executable(&built.executable)?.require_enabled()?;
+    }
     games_stopped()?;
     ensure!(
         install::digest_file(&built.executable, built.executable.metadata()?.len())?
@@ -1126,6 +1154,10 @@ pub fn build(
         request.approved,
         "Review the source commit and accept the build warning before starting"
     );
+    if request.plan.game == GameId::Triforce {
+        request.plan.oot_project.require_enabled()?;
+        request.preference.oot_project.require_enabled()?;
+    }
     ensure!(
         cfg!(all(windows, target_arch = "x86_64")),
         "Managed source builds require Windows x64"
@@ -1144,7 +1176,8 @@ pub fn build(
         "The source review URL is not the selected project's pinned commit"
     );
     ensure!(
-        request.plan.oot_project == request.preference.oot_project,
+        request.plan.game != GameId::Triforce
+            || request.plan.oot_project == request.preference.oot_project,
         "The selected OOT project changed after source approval"
     );
     validate_preference(&request.preference)?;
@@ -1274,6 +1307,16 @@ pub fn build(
                 install::digest_file(&path, path.metadata()?.len())?,
             ));
         }
+        if game == GameId::Totk && request.preference.amd_fsr4 {
+            crate::totk_update::verify_fsr_runtime(&output, true)?;
+            for name in crate::totk_update::FSR_DLLS {
+                let path = output.join(name);
+                runtime_libraries.push((
+                    name.to_owned(),
+                    install::digest_file(&path, path.metadata()?.len())?,
+                ));
+            }
+        }
         if game == GameId::Triforce {
             for name in oot_runtime_libraries(request.plan.oot_project) {
                 let path = output.join(name);
@@ -1363,7 +1406,7 @@ pub fn selected_revision(path: &Path, game: GameId) -> Result<Revision> {
     struct Label {
         version: u8,
         game: GameId,
-        #[serde(default)]
+        #[serde(default = "legacy_oot_project")]
         oot_project: OotProject,
         tag: String,
         commit: String,
@@ -1385,12 +1428,43 @@ pub fn selected_revision(path: &Path, game: GameId) -> Result<Revision> {
                         GameId::Triforce => {
                             oot_runtime_libraries(label.oot_project).contains(&name.as_str())
                         }
-                        GameId::Totk => name == crate::totk_update::DLSS_DLL,
+                        GameId::Totk => {
+                            name == crate::totk_update::DLSS_DLL
+                                || crate::totk_update::FSR_DLLS.contains(&name.as_str())
+                        }
                         GameId::Dusklight => false,
                     }
             }),
         "Invalid source-build installation receipt"
     );
+    ensure!(
+        label
+            .runtime_libraries
+            .iter()
+            .enumerate()
+            .all(|(index, (name, _))| {
+                label.runtime_libraries[..index]
+                    .iter()
+                    .all(|(previous, _)| previous != name)
+            }),
+        "Source-build receipt contains duplicate runtime libraries"
+    );
+    if game == GameId::Totk
+        && label
+            .runtime_libraries
+            .iter()
+            .any(|(name, _)| crate::totk_update::FSR_DLLS.contains(&name.as_str()))
+    {
+        ensure!(
+            crate::totk_update::FSR_DLLS.iter().all(|required| {
+                label
+                    .runtime_libraries
+                    .iter()
+                    .any(|(name, _)| name == required)
+            }),
+            "Source-build receipt is missing part of the AMD FSR runtime"
+        );
+    }
     Ok(Revision {
         tag: label.tag,
         commit: label.commit,
@@ -1410,6 +1484,122 @@ pub fn selected_version(path: &Path, game: GameId) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn longshot_only_defaults_preserve_legacy_triforce_preferences_and_receipts() -> Result<()> {
+        let fresh = Preferences::default();
+        assert_eq!(fresh.triforce.oot_project, OotProject::Longshot);
+        assert_eq!(
+            source_url(GameId::Triforce),
+            OotProject::Longshot.source_url()
+        );
+        let temp = tempfile::tempdir()?;
+        let installation = temp.path().join("legacy-triforce");
+        files::atomic_write(
+            &temp.path().join("source-builds.json"),
+            &serde_json::to_vec(&serde_json::json!({
+                "version": 1,
+                "triforce": {"method": "source"},
+                "triforce_install": installation,
+            }))?,
+        )?;
+        let legacy = Preferences::load(temp.path())?;
+        assert_eq!(legacy.triforce.oot_project, OotProject::Triforce);
+        assert_eq!(legacy.triforce_install, Some(installation));
+        let receipt = temp.path().join("twilight-source.json");
+        files::atomic_write(
+            &receipt,
+            &serde_json::to_vec(&serde_json::json!({
+                "version": 1, "game": GameId::Triforce, "tag": "v0.4.0",
+                "commit": "a".repeat(40), "sha256": "b".repeat(64),
+            }))?,
+        )?;
+        assert_eq!(
+            selected_revision(&receipt, GameId::Triforce)?.oot_project,
+            OotProject::Triforce
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn triforce_source_checks_inputs_and_builds_are_disabled_before_tools_or_files_are_used()
+    -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        assert!(check_project(GameId::Triforce, OotProject::Triforce).is_err());
+        let preference = Preference {
+            oot_project: OotProject::Triforce,
+            method: Method::Source,
+            ..Preference::default()
+        };
+        assert!(validate_inputs(GameId::Triforce, &preference, None).is_err());
+        assert!(
+            Preferences::default()
+                .set(GameId::Triforce, preference.clone())
+                .is_err()
+        );
+        let log = temp.path().join("never-created.log");
+        let error = build(
+            temp.path(),
+            Request {
+                plan: Plan {
+                    game: GameId::Triforce,
+                    oot_project: OotProject::Triforce,
+                    tag: "v1.0.0".into(),
+                    commit: "a".repeat(40),
+                    review_url: String::new(),
+                },
+                preference,
+                previous_install: None,
+                previous_executable: None,
+                approved: true,
+                log: log.clone(),
+            },
+            &AtomicBool::new(false),
+            &mut |_| bail!("No build tools should run"),
+        )
+        .err()
+        .context("Triforce build was accepted")?;
+        assert!(format!("{error:#}").contains("no longer a supported"));
+        assert!(!log.try_exists()?);
+        Ok(())
+    }
+
+    #[test]
+    fn retired_triforce_activation_keeps_both_installations_and_their_progress() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let previous = temp.path().join("previous");
+        let staged = temp.path().join("staged");
+        crate::triforce::tests::seed(&previous.join("user"), 3)?;
+        crate::triforce::tests::seed(&staged.join("user"), 7)?;
+        let previous_hash = save_hash(GameId::Triforce, &previous, None)?;
+        let staged_hash = save_hash(GameId::Triforce, &staged, None)?;
+        let executable = staged.join("Triforce.exe");
+        let bytes = b"synthetic executable, never executed";
+        fs::write(&executable, bytes)?;
+        let mut built = Built {
+            game: GameId::Triforce,
+            executable: executable.clone(),
+            directory: staged.clone(),
+            tag: "v0.4.0".into(),
+            commit: "a".repeat(40),
+            sha256: files::sha256(bytes),
+            source: None,
+            log: temp.path().join("legacy.log"),
+            expected_save: staged_hash.clone(),
+        };
+        let error = verify_activation(&built, Some(&previous), None)
+            .err()
+            .context("Retired Triforce activation was verified")?;
+        assert!(error.to_string().contains("no longer a supported"));
+        let error = prepare_activation(&mut built, Some(&previous), None)
+            .err()
+            .context("Retired Triforce activation changed progress")?;
+        assert!(error.to_string().contains("no longer a supported"));
+        assert_eq!(save_hash(GameId::Triforce, &previous, None)?, previous_hash);
+        assert_eq!(save_hash(GameId::Triforce, &staged, None)?, staged_hash);
+        assert_eq!(fs::read(executable)?, bytes);
+        Ok(())
+    }
 
     #[test]
     fn source_build_cleanup_reclaims_only_disposable_files() -> Result<()> {
@@ -1626,7 +1816,8 @@ mod tests {
     }
 
     #[test]
-    fn totk_source_receipts_recognize_owned_dlss_without_accepting_oot_libraries() -> Result<()> {
+    fn totk_source_receipts_recognize_graphics_runtimes_without_accepting_partial_or_oot_sets()
+    -> Result<()> {
         let temp = tempfile::tempdir()?;
         let receipt = temp.path().join("twilight-source.json");
         let mut label = serde_json::json!({
@@ -1636,6 +1827,23 @@ mod tests {
         });
         fs::write(&receipt, serde_json::to_vec(&label)?)?;
         selected_revision(&receipt, GameId::Totk)?;
+        label["runtime_libraries"] = serde_json::json!([
+            [crate::totk_update::DLSS_DLL, "c".repeat(64)],
+            [crate::totk_update::FSR_DLLS[0], "d".repeat(64)],
+            [crate::totk_update::FSR_DLLS[1], "e".repeat(64)],
+        ]);
+        fs::write(&receipt, serde_json::to_vec(&label)?)?;
+        selected_revision(&receipt, GameId::Totk)?;
+        label["runtime_libraries"] =
+            serde_json::json!([[crate::totk_update::FSR_DLLS[0], "d".repeat(64)]]);
+        fs::write(&receipt, serde_json::to_vec(&label)?)?;
+        assert!(selected_revision(&receipt, GameId::Totk).is_err());
+        label["runtime_libraries"] = serde_json::json!([
+            [crate::totk_update::DLSS_DLL, "c".repeat(64)],
+            [crate::totk_update::DLSS_DLL, "c".repeat(64)]
+        ]);
+        fs::write(&receipt, serde_json::to_vec(&label)?)?;
+        assert!(selected_revision(&receipt, GameId::Totk).is_err());
         label["game"] = serde_json::json!(GameId::Triforce);
         fs::write(&receipt, serde_json::to_vec(&label)?)?;
         assert!(selected_revision(&receipt, GameId::Triforce).is_err());
@@ -1730,15 +1938,15 @@ mod tests {
         crate::triforce::tests::seed(&previous.join("user"), 3)?;
         let at_build_start = save_hash(GameId::Triforce, &previous, None)?;
         fs::create_dir_all(&next)?;
-        let executable = next.join("Triforce.exe");
+        let executable = next.join("longshot.exe");
         fs::write(&executable, b"synthetic file, never executed")?;
-        fs::write(previous.join("triforce_options.ini"), b"local graphics")?;
+        fs::write(previous.join("longshot_options.ini"), b"local graphics")?;
         let environment = b"RX_BACKEND=webgpu\r\nRX_VK_NOOPT=1\r\n";
-        fs::write(previous.join("triforce_env.txt"), environment)?;
+        fs::write(previous.join("longshot_env.txt"), environment)?;
         let request = Request {
             plan: Plan {
                 game: GameId::Triforce,
-                oot_project: OotProject::Triforce,
+                oot_project: OotProject::Longshot,
                 tag: "v0.4.0".into(),
                 commit: "a".repeat(40),
                 review_url: String::new(),
@@ -1758,11 +1966,11 @@ mod tests {
             expected
         );
         assert_eq!(
-            fs::read(next.join("triforce_options.ini"))?,
+            fs::read(next.join("longshot_options.ini"))?,
             b"local graphics"
         );
-        assert_eq!(fs::read(previous.join("triforce_env.txt"))?, environment);
-        let copied = fs::read_to_string(next.join("triforce_env.txt"))?;
+        assert_eq!(fs::read(previous.join("longshot_env.txt"))?, environment);
+        let copied = fs::read_to_string(next.join("longshot_env.txt"))?;
         assert!(copied.contains("RX_VK_NOOPT=1") && copied.ends_with("RX_BACKEND=vulkan\n"));
         let mut built = Built {
             game: GameId::Triforce,

@@ -657,6 +657,9 @@ fn totk_installer(context: &ContextData<'_>, request: &Request, jobs: usize) -> 
     if request.preference.nvidia_dlss {
         command.arg("--dlss");
     }
+    if request.preference.amd_fsr4 {
+        command.arg("--fsr");
+    }
     Ok(command)
 }
 
@@ -1319,7 +1322,7 @@ mod tests {
             plan: super::super::Plan {
                 game: GameId::Totk,
                 oot_project: super::super::OotProject::Triforce,
-                tag: "v0.4.1".into(),
+                tag: "v0.5.1".into(),
                 commit: "a".repeat(40),
                 review_url: String::new(),
             },
@@ -1388,9 +1391,26 @@ mod tests {
             );
         }
         assert!(!args.contains(&std::ffi::OsStr::new("--dlss")));
-        request.preference.nvidia_dlss = true;
-        let command = totk_installer(&context, &request, 4)?;
-        assert!(command.get_args().any(|argument| argument == "--dlss"));
+        assert!(!args.contains(&std::ffi::OsStr::new("--fsr")));
+        for (dlss, fsr) in [(true, false), (false, true), (true, true)] {
+            request.preference.nvidia_dlss = dlss;
+            request.preference.amd_fsr4 = fsr;
+            let command = totk_installer(&context, &request, 4)?;
+            assert_eq!(
+                command
+                    .get_args()
+                    .filter(|argument| *argument == "--dlss")
+                    .count(),
+                usize::from(dlss)
+            );
+            assert_eq!(
+                command
+                    .get_args()
+                    .filter(|argument| *argument == "--fsr")
+                    .count(),
+                usize::from(fsr)
+            );
+        }
         assert!(!request.log.try_exists()?);
         Ok(())
     }
@@ -1510,6 +1530,7 @@ mod tests {
         fs::create_dir(current.join("romfs"))?;
         let output = temp.path().join("staged output");
         let preference = super::super::Preference {
+            oot_project: super::super::OotProject::Triforce,
             renodx_hdr: false,
             prepare_shaders: false,
             ..Default::default()

@@ -409,7 +409,7 @@ pub struct Status {
     pub comparison_verified: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SlotSummary {
     pub number: u8,
@@ -422,7 +422,7 @@ pub struct SlotSummary {
     pub details_error: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Summary {
     pub files: usize,
@@ -437,12 +437,25 @@ pub fn summary(bytes: &[u8]) -> Result<Summary> {
 
 pub(crate) fn summary_with_details(bytes: &[u8], game: crate::native::Game) -> Result<Summary> {
     let files = decode(bytes)?;
+    let files = files
+        .iter()
+        .map(|(name, content)| {
+            let relative = name.split_once('/').context("Save has no account")?.1;
+            Ok((relative, content.as_slice()))
+        })
+        .collect::<Result<BTreeMap<_, _>>>()?;
+    summary_files(&files, game)
+}
+
+pub(crate) fn summary_files(
+    files: &BTreeMap<&str, &[u8]>,
+    game: crate::native::Game,
+) -> Result<Summary> {
     let mut slots: BTreeMap<u8, (usize, u64, Vec<u8>)> = BTreeMap::new();
     let mut album_files = 0;
     let mut total = 0;
-    for (name, content) in &files {
+    for (&relative, content) in files {
         total += content.len() as u64;
-        let relative = name.split_once('/').context("Save has no account")?.1;
         if relative.starts_with("album/") {
             album_files += 1;
         }
@@ -466,11 +479,11 @@ pub(crate) fn summary_with_details(bytes: &[u8], game: crate::native::Game) -> R
         slots: slots
             .into_iter()
             .map(|(number, (count, size, identity))| {
-                let prefix = format!("{CANONICAL_ACCOUNT}/slot_{number:02}/");
+                let prefix = format!("slot_{number:02}/");
                 let mut details = None;
                 let mut details_error = None;
-                if let Some(progress) = files.get(&(prefix.clone() + "progress.sav")) {
-                    let caption = files.get(&(prefix + "caption.sav")).map(Vec::as_slice);
+                if let Some(progress) = files.get((prefix.clone() + "progress.sav").as_str()) {
+                    let caption = files.get((prefix + "caption.sav").as_str()).copied();
                     let (known, decoded) = match game {
                         crate::native::Game::Totk => (
                             crate::totk_save::known_layout(progress),

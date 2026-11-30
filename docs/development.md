@@ -33,6 +33,8 @@ Synthetic temporary saves exercise byte-for-byte DMSYNC interoperability for bot
 titles, all six slots, numeric finished journals (including TotK's ten-digit
 sequence), recovery selection, conflict previews,
 stale cloud/journal/path approvals, recognized save-metadata corruption,
+decoded PC/NX per-slot comparison parity, in-game versus file timestamps,
+unknown-detail warnings and approval-bound metadata,
 verified backups, failed-import rollback
 and interrupted-import interlocks across restarts. TotK fixtures verify preserved
 and newly created account identities, malformed/missing/stale identity refusal,
@@ -60,7 +62,33 @@ installations and exercise the managed first-install action without opening a
 browser. The optional official-package test runs only the bundled setup's
 `--help` in an isolated directory; it never installs or launches the game.
 
-### Source builds and Triforce parity
+### Source builds and Longshot
+
+Longshot is the only enabled OOT source project. Triforce source checks, builds,
+selection, executable location and activation are rejected before tools run or
+game files move. Fresh OOT preferences and discovery target Longshot.
+Legacy Triforce preferences, receipts and saves remain readable; switching their
+progress to Longshot requires explicit approval and an idle game session.
+The internal `GameId::Triforce`, native OOT decoder and transfer/history paths
+keep their names for wire and stored-data compatibility, not as a selectable project.
+
+TotK v0.5.1 adds optional AMD FSR 4 / 4.1 runtime installation through the
+source installer's `--fsr` flag. Build review exposes its existing per-game
+preference and requires AMD SDK license approval. Both
+`amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll` must be valid
+Windows x64 binaries; missing, partial or invalid sets fail before activation.
+The source receipt records both hashes (alongside opted-in NVIDIA DLSS) and
+rejects duplicate or incomplete AMD entries. Upscaling remains a game setting.
+Anti-Lag 2 is upstream Vulkan source support; it needs no extra manager download.
+
+Focused synthetic validation:
+
+```powershell
+cargo test --lib --locked -- source_build::recipes::tests::totk_source_installer source_build::tests::totk_source_receipts totk_update::tests::requested_fsr ui::tests::totk_source_fsr
+```
+
+These cases verify flag combinations, license/opt-in routing, required DLL pairs
+and receipt compatibility without running the game, AMD DLLs or an upstream build.
 
 ```powershell
 cargo test --lib --locked -- source_build:: game_layout:: post_update:: triforce totk::tests runtime::tests ui:: protocol::game_channel_tests lan::tests
@@ -89,6 +117,10 @@ They verify that different or unreadable non-save assets do not block removal,
 active/pending/other-project installs stay intact, and partial retirement can
 resume. Runtime tests cover live progress, command guards and release on every
 outcome; deferred cleanup remains protected across restarts.
+Verified in-session promotions also cover containers whose old root receipt was
+already removed: TotK, Dusklight and Longshot preserve remaining old saves before
+retirement. Missing replacements and unverified receiptless installations still
+block deletion.
 
 An optional isolated cleanup benchmark creates 4,096 synthetic 16 KiB files in
 each installation, retires the old tree without reading game assets, and prints

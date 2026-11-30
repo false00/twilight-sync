@@ -313,7 +313,7 @@ impl Direction {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SaveInfo {
     pub fingerprint: String,
     pub files: usize,
@@ -321,12 +321,13 @@ pub struct SaveInfo {
     pub slots: usize,
     pub saved_at: String,
     pub device: String,
+    pub summary: Box<crate::totk::Summary>,
 }
 
 impl SaveInfo {
     pub fn describe(&self) -> String {
         format!(
-            "{} of 6 slots; {} files; {:.2} MiB\nSaved: {}\nDevice: {}\nContent: {}",
+            "{} of 6 slots; {} files; {:.2} MiB\nFile/container timestamp: {}\nDevice: {}\nContent: {}",
             self.slots,
             self.files,
             self.bytes as f64 / 1_048_576.0,
@@ -337,7 +338,7 @@ impl SaveInfo {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Preview {
     pub local: Option<SaveInfo>,
     pub cloud: Option<SaveInfo>,
@@ -513,39 +514,14 @@ fn fingerprint(entries: &[Entry]) -> Result<Option<String>> {
     Ok((files != 0).then(|| hex::encode(digest.finalize())[..32].to_owned()))
 }
 
-fn verify_known_metadata(game: Game, entries: &[Entry]) -> Result<()> {
-    for number in 0..6 {
-        let prefix = format!("save/slot_{number:02}/");
-        let progress_path = format!("{prefix}progress.sav");
-        if let Some(progress) = entries
-            .iter()
-            .find(|entry| entry.kind == 2 && entry.path == progress_path)
-        {
-            let caption_path = format!("{prefix}caption.sav");
-            let caption = entries
-                .iter()
-                .find(|entry| entry.kind == 2 && entry.path == caption_path);
-            let caption = caption.map(|entry| entry.data.as_ref());
-            let decoded = match game {
-                Game::Longshot if crate::triforce_save::known_layout(&progress.data) => {
-                    Some(crate::triforce_save::inspect(&progress.data, caption))
-                }
-                Game::Totk if crate::totk_save::known_layout(&progress.data) => {
-                    Some(crate::totk_save::inspect(&progress.data, caption))
-                }
-                _ => None,
-            };
-            if let Some(decoded) = decoded {
-                decoded.with_context(|| {
-                    format!(
-                        "NX2Apple slot {} metadata verification failed; no progress was replaced",
-                        number + 1
-                    )
-                })?;
-            }
-        }
-    }
-    Ok(())
+fn save_summary(game: Game, entries: &[Entry]) -> Result<crate::totk::Summary> {
+    let files = entries
+        .iter()
+        .filter(|entry| entry.kind == 2)
+        .map(|entry| (&entry.path[5..], entry.data.as_ref()))
+        .collect();
+    crate::totk::summary_files(&files, game.native())
+        .context("NX2Apple save metadata verification failed; no progress was replaced")
 }
 
 struct Reader<'a> {
@@ -578,6 +554,7 @@ struct Archive {
     device: String,
     saved: i64,
     fingerprint: String,
+    summary: crate::totk::Summary,
 }
 
 impl Archive {
@@ -647,13 +624,14 @@ impl Archive {
             actual == expected,
             "NX2Apple content checksum does not match"
         );
-        verify_known_metadata(game, &entries)?;
+        let summary = save_summary(game, &entries)?;
         Ok(Self {
             game,
             entries,
             device,
             saved,
             fingerprint: actual,
+            summary,
         })
     }
 
@@ -661,7 +639,7 @@ impl Archive {
         validate_entries(&entries)?;
         let fingerprint = fingerprint(&entries)?
             .context("No committed game save files; refusing an empty export")?;
-        verify_known_metadata(game, &entries)?;
+        let summary = save_summary(game, &entries)?;
         let saved = entries
             .iter()
             .filter(|entry| entry.kind == 2)
@@ -675,6 +653,7 @@ impl Archive {
             device: device.into(),
             saved,
             fingerprint,
+            summary,
         })
     }
 
@@ -720,6 +699,7 @@ impl Archive {
                 .count(),
             saved_at,
             device: self.device.clone(),
+            summary: Box::new(self.summary.clone()),
         })
     }
 }
@@ -1676,6 +1656,95 @@ pub(crate) mod tests {
             fs::write(self.settings.locations()?.cloud_file, archive.encode()?)?;
             Ok(())
         }
+    }
+
+    #[test]
+    fn decoded_nx_previews_match_pc_details_without_using_dates_to_resolve_conflicts() -> Result<()>
+    {
+        for (game, hearts, rupees, seconds, date) in [
+            (Game::Longshot, 12.0, 888, 146_558, "2026-11-17 01:20"),
+            (Game::Totk, 4.0, 81, 18_293, "2026-11-04 14:01"),
+        ] {
+            let fixture = Fixture::for_game(game, 1)?;
+            fixture.cloud(9)?;
+            let locations = fixture.settings.locations()?;
+            let account = game
+                .native()
+                .account(locations.user)?
+                .context("Missing fixture account")?;
+            let slot = locations
+                .user
+                .join("save")
+                .join(account_name(account))
+                .join("slot_00");
+            let (progress, caption) = match game {
+                Game::Longshot => crate::triforce_save::tests::fixture(0),
+                Game::Totk => crate::totk_save::tests::fixture(),
+            };
+            fs::write(slot.join("progress.sav"), &progress)?;
+            fs::write(slot.join("caption.sav"), &caption)?;
+            let mut later_caption = caption;
+            later_caption[0x2c..0x30].copy_from_slice(&2027_u32.to_le_bytes());
+            let mut cloud = Archive::parse(
+                &read_blob(&locations.cloud_file)?.context("Missing fixture cloud save")?,
+            )?;
+            for entry in &mut cloud.entries {
+                entry.mtime = 1;
+                if entry.path == "save/slot_00/progress.sav" {
+                    entry.data = Arc::from(progress.clone());
+                } else if entry.path == "save/slot_00/caption.sav" {
+                    entry.data = Arc::from(later_caption.clone());
+                }
+            }
+            cloud.saved = 1;
+            cloud.fingerprint = fingerprint(&cloud.entries)?.context("Missing cloud checksum")?;
+            fs::write(&locations.cloud_file, cloud.encode()?)?;
+            let expected = preview(&fixture.settings, "PC")?;
+            assert_eq!(expected.decision, Decision::Conflict);
+            let local = expected.local.as_ref().context("Missing local preview")?;
+            let details = local.summary.slots[0]
+                .details
+                .as_ref()
+                .context("Missing decoded NX save details")?;
+            assert_eq!(details.max_hearts, Some(hearts));
+            assert_eq!(details.rupees, Some(rupees));
+            assert_eq!(details.play_seconds, Some(seconds));
+            assert_eq!(details.saved_at.as_deref(), Some(date));
+            let snapshot = game
+                .native()
+                .snapshot(locations.user)?
+                .context("Missing native comparison save")?;
+            assert_eq!(*local.summary, game.native().summary(&snapshot.bytes)?);
+            assert!(local.summary.slots[5].details.is_none());
+            assert!(local.summary.slots[5].details_error.is_some());
+            let cloud = expected.cloud.as_ref().context("Missing cloud preview")?;
+            assert!(cloud.saved_at.starts_with("1970-01-01"));
+            assert!(
+                cloud.summary.slots[0]
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.saved_at.as_deref())
+                    .is_some_and(|date| date.starts_with("2027-"))
+            );
+            assert!(local.describe().contains("File/container timestamp:"));
+            let mut tampered = expected.clone();
+            tampered
+                .local
+                .as_mut()
+                .context("Missing approval branch")?
+                .summary
+                .slots[0]
+                .details
+                .as_mut()
+                .context("Missing approval details")?
+                .play_seconds = Some(seconds + 1);
+            let error = sync(&fixture.settings, &tampered, Direction::ToCloud, "PC")
+                .err()
+                .context("Changed comparison details were accepted")?;
+            assert!(error.to_string().contains("changed since approval"));
+            assert_eq!(fs::read(slot.join("progress.sav"))?, progress);
+        }
+        Ok(())
     }
 
     #[test]

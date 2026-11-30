@@ -524,7 +524,15 @@ impl Controller {
                     }
                     Toggle::ManagedTools => preference.managed_tools = value,
                     Toggle::Renodx => preference.renodx_hdr = value,
-                    Toggle::Fsr => preference.amd_fsr4 = value,
+                    Toggle::Fsr => {
+                        if self.game == GameId::Totk && value && !self.confirm(
+                            "AMD FSR SDK terms",
+                            format!("Enable AMD FSR 4 / 4.1 support for this TotK source build and accept AMD's SDK license? The approved installer downloads AMD's loader and upscaler DLLs; the runtime selects GPU support. Radeon RX 9000 is recommended. Rendering modes stay in TotK's settings. Review {} before accepting.", crate::totk_update::FSR_LICENSE),
+                        ).await? {
+                            return Ok(());
+                        }
+                        preference.amd_fsr4 = value;
+                    }
                     Toggle::Shaders => preference.prepare_shaders = value,
                     Toggle::Nvidia => {
                         if value {
@@ -639,16 +647,17 @@ impl Controller {
                     "Select Ocarina of Time first"
                 );
                 let project = match index {
-                    0 => source_build::OotProject::Triforce,
                     1 => source_build::OotProject::Longshot,
-                    _ => bail!("Unknown OOT project"),
+                    _ => bail!("Triforce is no longer an OOT option; select Longshot"),
                 };
-                if project == self.snapshot.source.preferences.triforce.oot_project {
+                if project == self.snapshot.source.preferences.triforce.oot_project
+                    && !model::needs_longshot(&self.snapshot)
+                {
                     return Ok(());
                 }
                 if self.confirm(
-                    "Switch OOT project",
-                    "Carry this installation's current OOT progress to the selected project? Any replaced target save is backed up. Both games must be closed; installations and graphics settings stay separate.",
+                    "Switch to Longshot",
+                    "Carry this installation's current OOT progress to Longshot? Any replaced target save is backed up. Close both games first. Existing Triforce files are kept; nothing is copied until you approve this switch.",
                 ).await? {
                     self.approval = None;
                     if self.demo {
@@ -928,6 +937,7 @@ impl Controller {
             } else {
                 "https://developer.nvidia.com/rtx/sdk-license"
             }),
+            Action::AmdTerms => open_url(crate::totk_update::FSR_LICENSE),
             Action::PrepareTools => {
                 if self.confirm(
                     "Prepare verified build tools",
@@ -1786,14 +1796,9 @@ impl Controller {
         ui.set_save_state(save_state.into());
         let preference = snapshot.source.preferences.get(game);
         if game == GameId::Triforce {
-            ui.set_game_subtitle(
-                format!(
-                    "{} · an adventure through time",
-                    preference.oot_project.name()
-                )
-                .into(),
-            );
+            ui.set_game_subtitle("Longshot · an adventure through time".into());
         }
+        ui.set_needs_longshot(model::needs_longshot(snapshot));
         ui.set_longshot(
             snapshot.source.preferences.triforce.oot_project == source_build::OotProject::Longshot,
         );
@@ -2165,6 +2170,20 @@ impl Controller {
                 .unwrap_or_default()
                 .into(),
         );
+        let local_saves = preview
+            .and_then(|preview| preview.local.as_ref())
+            .map(|save| model::native_cards(&save.summary))
+            .unwrap_or_default();
+        replace_rows(ui.get_nx2apple_local_saves(), local_saves, |rows| {
+            ui.set_nx2apple_local_saves(rows)
+        });
+        let cloud_saves = preview
+            .and_then(|preview| preview.cloud.as_ref())
+            .map(|save| model::native_cards(&save.summary))
+            .unwrap_or_default();
+        replace_rows(ui.get_nx2apple_cloud_saves(), cloud_saves, |rows| {
+            ui.set_nx2apple_cloud_saves(rows)
+        });
         ui.set_nx2apple_direction(preview.map_or(0, |preview| match preview.decision {
             crate::sync_policy::Decision::Matching => 0,
             crate::sync_policy::Decision::Send => 1,
